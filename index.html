@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Zodiac Fighter - Battle Test</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;600;700;800&family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="viewport">
+  <div class="game-root" id="gameRoot">
+
+    <div class="battle-area">
+      <img class="bg-img" src="Image/Environtment/BG_1.jpg" alt="background">
+
+      <!-- Player panel -->
+      <div class="panel player-panel">
+        <div class="panel-row">
+          <span class="char-name">Amnuay</span>
+          <span class="level-wrap">Lv. <span id="playerLevel" class="level-value">1</span></span>
+        </div>
+        <div class="bar-row">
+          <span class="bar-label">HP</span>
+          <div class="bar-track hp-track"><div class="bar-fill hp-fill" id="playerHpFill"></div></div>
+          <span class="bar-num" id="playerHpNum">100/100</span>
+        </div>
+        <div class="bar-row">
+          <span class="bar-label">BE</span>
+          <div class="bar-track be-track"><div class="bar-fill be-fill" id="playerBeFill"></div></div>
+          <span class="bar-num" id="playerBeNum">0/100</span>
+        </div>
+      </div>
+
+      <!-- Enemy panel -->
+      <div class="panel enemy-panel">
+        <div class="panel-row enemy-row">
+          <span class="char-name">Franky</span>
+        </div>
+        <div class="bar-row enemy-bar-row">
+          <span class="bar-num" id="enemyHpNum">100/100</span>
+          <div class="bar-track hp-track"><div class="bar-fill hp-fill" id="enemyHpFill"></div></div>
+          <span class="bar-label">HP</span>
+        </div>
+      </div>
+
+      <!-- Chosen-card slots, sit just below each panel, outside its frame -->
+      <div class="reveal-slot reveal-slot-player" id="playerRevealSlot"></div>
+      <div class="reveal-slot reveal-slot-enemy" id="enemyRevealSlot"></div>
+
+      <div class="encounter-banner" id="encounterBanner"></div>
+
+      <!-- Fighters -->
+      <div class="fighter player-fighter" id="playerFighter">
+        <div class="sprite-wrap">
+          <img id="playerSprite" src="Image/Maries/IDLE-1.png" alt="Amnuay">
+        </div>
+      </div>
+
+      <div class="fighter enemy-fighter" id="enemyFighter">
+        <div class="sprite-wrap">
+          <img id="enemySprite" src="Image/Franken/FRANKEN_IDLE-1.png" alt="Franky">
+        </div>
+      </div>
+
+      <img class="fireball-fx" id="fireballFx" src="Image/Effect/Maeries/BALL FIRE/FIREBALL-1.png" alt="">
+      <img class="lightning-fx" id="lightningFx" src="Image/Effect/Maeries/ELECTRIC/LIGHTNING-1.png" alt="">
+    </div>
+
+    <audio id="bgMusic" src="Image/Audio/Music/Midnight Pursuit.mp3" loop></audio>
+
+    <div class="bottom-bar">
+      <div class="message-box" id="messageBox">
+        <div class="message-text" id="messageText">กำลังโหลด...</div>
+        <div class="choice-row" id="choiceRow"></div>
+      </div>
+      <div class="card-row" id="cardRow"></div>
+    </div>
+
+  </div>
+</div>
+
+<script src="game.js"></script>
+</body>
+</html>

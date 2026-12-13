@@ -1,0 +1,246 @@
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; width: 100%; height: 100%;
+  background: #000;
+  font-family: 'Poppins', 'Noto Sans Thai', sans-serif;
+  overflow: hidden;
+}
+
+.viewport {
+  width: 100vw; height: 100vh;
+  display: flex; align-items: center; justify-content: center;
+  background: #000;
+}
+
+.game-root {
+  width: 1920px; height: 1080px;
+  position: relative;
+  flex-shrink: 0;
+  transform-origin: center center;
+  background: #000;
+  user-select: none;
+}
+
+/* ---------- Battle area ---------- */
+.battle-area {
+  position: absolute; left: 0; top: 0; width: 1920px; height: 780px;
+  overflow: hidden;
+  background: #222;
+}
+.bg-img {
+  position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+  object-fit: cover;
+}
+
+/* ---------- Panels ---------- */
+.panel {
+  position: absolute; top: 28px; width: 480px;
+  background: linear-gradient(180deg, rgba(10,8,4,0.78), rgba(10,8,4,0.55));
+  border: 2px solid #d4af37;
+  border-radius: 14px;
+  padding: 14px 20px;
+  color: #f3e6c4;
+  box-shadow: 0 6px 18px rgba(0,0,0,0.45);
+}
+.player-panel { left: 28px; }
+.enemy-panel { right: 28px; }
+
+.panel-row {
+  display: flex; align-items: baseline; justify-content: space-between;
+  margin-bottom: 8px;
+}
+.enemy-row { justify-content: flex-end; gap: 14px; }
+
+.char-name {
+  font-size: 28px; font-weight: 700; letter-spacing: 1px;
+  color: #f7e9bd; text-shadow: 0 2px 4px rgba(0,0,0,0.6);
+}
+
+.level-wrap {
+  font-size: 18px; color: #d4af37; display: flex; align-items: center; gap: 6px;
+}
+.level-value { display: inline-block; }
+.level-value.flash { animation: levelFlash 0.4s ease; }
+@keyframes levelFlash {
+  0% { color: #fff6d6; text-shadow: 0 0 14px #ffe066, 0 0 4px #fff; transform: scale(1.4); }
+  100% { color: #d4af37; text-shadow: none; transform: scale(1); }
+}
+
+.bar-row { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.enemy-bar-row { justify-content: flex-end; }
+.bar-label { width: 28px; font-size: 14px; color: #d4af37; font-weight: 700; }
+.bar-track {
+  flex: 1; height: 18px; border-radius: 9px;
+  background: #241d0f; border: 1px solid #5c4c1e;
+  overflow: hidden;
+}
+.bar-fill { height: 100%; width: 100%; transition: width 0.45s ease; border-radius: 9px; }
+.hp-fill { background: linear-gradient(90deg, #7a0d0d, #e21f1f, #ff5a3c); }
+.be-fill { background: linear-gradient(90deg, #a85b00, #f2a81d, #ffe066); }
+.bar-num { font-size: 13px; color: #e8d9ab; width: 90px; text-align: right; }
+.enemy-bar-row .bar-num { width: 90px; text-align: left; }
+
+/* ---------- Encounter banner ---------- */
+.encounter-banner {
+  position: absolute; left: 50%; top: 40px; transform: translateX(-50%);
+  background: rgba(0,0,0,0.65); border: 2px solid #d4af37; border-radius: 10px;
+  color: #ffefc2; font-size: 34px; font-weight: 700; padding: 10px 36px;
+  letter-spacing: 1px; text-align: center;
+  opacity: 0; pointer-events: none; transition: opacity 0.35s ease;
+  white-space: nowrap;
+}
+.encounter-banner.show { opacity: 1; }
+
+/* ---------- Reveal slot (chosen card shown just below each character's own panel, outside its frame) ---------- */
+.reveal-slot {
+  position: absolute; top: 168px; width: 480px;
+  display: flex;
+  pointer-events: none;
+}
+.reveal-slot-player { left: 28px; justify-content: flex-start; }
+.reveal-slot-enemy { right: 28px; justify-content: flex-end; }
+.reveal-card-mini { position: relative; width: 150px; height: 219px; flex-shrink: 0; }
+.reveal-card-mini .card-layer { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+/* ---------- Fighters ---------- */
+.fighter {
+  position: absolute; bottom: 70px; width: 384px; height: 384px;
+  --dx: 0px;
+  z-index: 1;
+  transform: translateX(var(--dx));
+  transition: transform 0.38s cubic-bezier(.35,.1,.3,1);
+}
+.fighter.on-top { z-index: 5; }
+.fighter.fast-move { transition-duration: 0.15s; }
+.player-fighter { left: 430px; }
+.enemy-fighter { right: 430px; }
+
+.sprite-wrap { width: 100%; height: 100%; position: relative; }
+.sprite-wrap img {
+  width: 100%; height: 100%; object-fit: contain; object-position: center bottom;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 10px 8px rgba(0,0,0,0.45));
+}
+
+/* ---------- Wave-ultimate fireball projectile ---------- */
+.fireball-fx {
+  position: absolute; bottom: 240px; left: 0; width: 170px; height: 113px;
+  z-index: 3;
+  --fx: 0px;
+  transform: translateX(var(--fx));
+  opacity: 0;
+  pointer-events: none;
+  image-rendering: pixelated;
+  transition: transform 0.22s linear, opacity 0.08s linear;
+  filter: drop-shadow(0 0 14px rgba(255,150,30,0.75));
+}
+
+/* ---------- Lightning-ultimate strike on Franky ---------- */
+.lightning-fx {
+  position: absolute; bottom: 60px; left: 0; width: 320px; height: 560px;
+  z-index: 4;
+  opacity: 0;
+  pointer-events: none;
+  image-rendering: pixelated;
+  transition: opacity 0.08s linear;
+  filter: drop-shadow(0 0 18px rgba(255,220,120,0.85));
+}
+
+.fighter.dead .sprite-wrap img { filter: drop-shadow(0 4px 4px rgba(0,0,0,0.35)) brightness(0.85); }
+.fighter.hit-shake { animation: hitShake 0.32s ease; }
+@keyframes hitShake {
+  0% { transform: translateX(var(--dx)); }
+  25% { transform: translateX(calc(var(--dx) - 10px)); }
+  50% { transform: translateX(calc(var(--dx) + 10px)); }
+  75% { transform: translateX(calc(var(--dx) - 6px)); }
+  100% { transform: translateX(var(--dx)); }
+}
+.fighter.flash-white .sprite-wrap img { animation: flashWhite 0.3s ease; }
+@keyframes flashWhite {
+  0% { filter: brightness(3) drop-shadow(0 10px 8px rgba(0,0,0,0.45)); }
+  100% { filter: brightness(1) drop-shadow(0 10px 8px rgba(0,0,0,0.45)); }
+}
+
+/* ---------- Bottom bar ---------- */
+.bottom-bar {
+  position: absolute; left: 0; top: 780px; width: 1920px; height: 300px;
+  background: #15120a;
+  border-top: 2px solid #3a2f14;
+  display: flex; align-items: center; gap: 26px;
+  padding: 26px;
+}
+
+.message-box {
+  flex: 0 0 650px; height: 100%;
+  background: linear-gradient(180deg, #e9cf8f, #dcb765);
+  border-radius: 18px;
+  padding: 24px 28px;
+  display: flex; flex-direction: column; justify-content: center; gap: 16px;
+  box-shadow: inset 0 0 0 3px rgba(80,60,10,0.25);
+}
+.message-text {
+  color: #2b2206; font-size: 24px; font-weight: 700; line-height: 1.4;
+  white-space: pre-line;
+}
+.choice-row { display: flex; gap: 14px; flex-wrap: wrap; }
+.choice-btn {
+  padding: 12px 22px; font-size: 19px; font-weight: 700;
+  border-radius: 10px; border: 2px solid #2b2206; cursor: pointer;
+  background: #2b2206; color: #f3e6c4;
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+.choice-btn:hover:not(:disabled) { background: #4a3b10; transform: translateY(-2px); }
+.choice-btn:active:not(:disabled) { transform: translateY(0); }
+.choice-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.choice-btn.power-opt { background: #3a1540; border-color: #ffefc2; }
+.choice-btn.power-opt:hover:not(:disabled) { background: #5a2066; }
+
+.card-row {
+  flex: 1; height: 100%;
+  display: flex; align-items: center; justify-content: flex-end; gap: 16px;
+}
+
+.card-flip-outer {
+  position: relative; width: 178px; height: 261px;
+  cursor: pointer;
+  perspective: 1000px;
+  transition: transform 0.18s ease, filter 0.18s ease;
+  opacity: 0; transform: translateY(40px);
+  animation: cardDeal 0.4s ease forwards;
+}
+.card-flip-outer.deck-wait { cursor: default; }
+.card-flip-outer.disabled { pointer-events: none; }
+.card-flip-outer.disabled:not(.selected) { filter: grayscale(0.6) brightness(0.6); }
+@keyframes cardDeal {
+  to { opacity: 1; transform: translateY(0); }
+}
+.card-flip-outer:hover:not(.deck-wait):not(.disabled) {
+  transform: translateY(-16px);
+  filter: drop-shadow(0 8px 14px rgba(212,175,55,0.5));
+}
+.card-flip-outer.selected {
+  transform: translateY(-22px);
+  filter: drop-shadow(0 0 16px #ffe066);
+}
+
+.card-flip-inner {
+  position: relative; width: 100%; height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.5s cubic-bezier(.4, .2, .2, 1);
+}
+.card-flip-inner.flipped { transform: rotateY(180deg); }
+
+.card-face {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  backface-visibility: hidden; -webkit-backface-visibility: hidden;
+}
+.card-front { transform: rotateY(180deg); }
+
+.card-layer {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  pointer-events: none; -webkit-user-drag: none;
+}
+
+.game-over-text { font-size: 30px; font-weight: 800; }
+.game-over-text.win { color: #1a5c1a; }
+.game-over-text.lose { color: #7a0d0d; }
