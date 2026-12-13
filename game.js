@@ -57,6 +57,8 @@ const dom = {
   enemySprite: document.getElementById('enemySprite'),
   fireballFx: document.getElementById('fireballFx'),
   lightningFx: document.getElementById('lightningFx'),
+  screenFlash: document.getElementById('screenFlash'),
+  battleArea: document.querySelector('.battle-area'),
   bgMusic: document.getElementById('bgMusic'),
   messageText: document.getElementById('messageText'),
   choiceRow: document.getElementById('choiceRow'),
@@ -348,6 +350,16 @@ async function flyFireball() {
   fb.style.opacity = '0';
 }
 
+// quick white strobe over the whole scene, like a lightning flash lighting up the sky
+async function flashScreen() {
+  const fl = dom.screenFlash;
+  const pattern = [0.9, 0, 0.55, 0, 0.75, 0];
+  for (const op of pattern) {
+    fl.style.opacity = String(op);
+    await wait(45);
+  }
+}
+
 // strikes a bolt of lightning down onto Franky for the lightning ultimate - it doesn't
 // travel like the fireball, it just cracks down on top of him and flickers briefly.
 const LIGHTNING_FRAMES = ['Image/Effect/Maeries/ELECTRIC/LIGHTNING-1.png', 'Image/Effect/Maeries/ELECTRIC/LIGHTNING-2.png'];
@@ -359,6 +371,8 @@ async function strikeLightning() {
   const lfWidthDesign = lf.getBoundingClientRect().width / scale || 320;
 
   lf.style.left = `${centerX - lfWidthDesign / 2 - 70}px`;
+
+  flashScreen(); // runs concurrently with the bolt itself
 
   let frame = 0;
   lf.style.opacity = '1';
@@ -378,8 +392,19 @@ async function retreat(fighterEl, ms = 380) {
   await wait(ms);
 }
 
+// small camera shake - only when a hit actually lands, never on a successful guard
+function shakeScreen() {
+  const el = dom.battleArea;
+  el.classList.remove('screen-shake');
+  void el.offsetWidth; // restart the animation even if it's still mid-shake
+  el.classList.add('screen-shake');
+}
+
 async function playHitReaction(el, sprite, anim, holdMs = 350) {
-  if (anim === 'ATTACKED') el.classList.add('flash-white');
+  if (anim === 'ATTACKED') {
+    el.classList.add('flash-white');
+    shakeScreen();
+  }
   el.classList.add('hit-shake');
   sprite(anim);
   await wait(holdMs);

@@ -27,9 +27,28 @@ html, body {
   overflow: hidden;
   background: #222;
 }
+.battle-area.screen-shake { animation: screenShake 0.32s ease; }
+@keyframes screenShake {
+  0% { transform: translate(0, 0); }
+  15% { transform: translate(-14px, 6px); }
+  30% { transform: translate(12px, -8px); }
+  45% { transform: translate(-10px, 7px); }
+  60% { transform: translate(8px, -5px); }
+  75% { transform: translate(-5px, 3px); }
+  100% { transform: translate(0, 0); }
+}
 .bg-img {
   position: absolute; left: 0; top: 0; width: 100%; height: 100%;
   object-fit: cover;
+}
+
+/* ---------- Lightning screen flash ---------- */
+.screen-flash {
+  position: absolute; inset: 0;
+  background: #fff;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 10;
 }
 
 /* ---------- Panels ---------- */
