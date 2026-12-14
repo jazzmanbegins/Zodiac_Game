@@ -63,8 +63,23 @@
       <!-- 6 Franky enemies are built here by game.js (buildEnemies), staggered front/back rows -->
       <div id="enemyLayer"></div>
 
-      <img class="fireball-fx" id="fireballFx" src="Image/Effect/Maeries/BALL FIRE/FIREBALL-1.png" alt="">
+      <div class="fireball-charge" id="fireballCharge">
+        <div class="charge-layer charge-layer-outer" id="fireballChargeOuter"></div>
+        <div class="charge-layer charge-layer-core" id="fireballChargeCore"></div>
+      </div>
+      <div class="fireball-wrap" id="fireballWrap">
+        <img class="fireball-fx" id="fireballFx" src="Image/Effect/Maeries/BALL FIRE/FIREBALL-1.png" alt="">
+      </div>
       <img class="lightning-fx" id="lightningFx" src="Image/Effect/Maeries/ELECTRIC/LIGHTNING-1.png" alt="">
+
+      <!-- Eye Flyer's "beam" ultimate: emitter stays fixed on its eye, body stretches to bridge the
+           gap, head is the leading tip that actually reaches and hits Amnuay -->
+      <div class="beam-body-wrap" id="beamBodyWrap">
+        <img class="beam-body-fx" src="Image/Enemies/Eye Flyer/BEAM-BODY.png" alt="">
+      </div>
+      <img class="beam-emitter-fx" id="beamEmitterFx" src="Image/Enemies/Eye Flyer/BEAM-EMITTER.png" alt="">
+      <img class="beam-head-fx" id="beamHeadFx" src="Image/Enemies/Eye Flyer/BEAM-HEAD.png" alt="">
+
       <div class="screen-flash" id="screenFlash"></div>
     </div>
 

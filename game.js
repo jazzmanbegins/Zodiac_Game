@@ -21,7 +21,42 @@ const PLAYER_ZODIAC = 'SAGITTARIUS';
 
 const P_IMG = (f) => `Image/Maries/${f}.png`;
 const E_IMG = (f) => `Image/Franken/FRANKEN_${f}.png`;
+const EF_IMG = (f) => `Image/Enemies/Eye Flyer/${f}.png`;
 const C_IMG = (f) => `Image/Card/${f}.png`;
+
+const ENEMY_SIZE = 384; // px, square sprite box - same size as the player; Franky uses this as-is
+
+// ---------- enemy squad kinds: Franky and Eye Flyer can both show up in any squad slot ----------
+// zodiac + ultimates let a kind use a zodiac-card-triggered special move, the same way the player's
+// own SAGITTARIUS card unlocks POWER_MOVES; a kind with no zodiac (Franky) never rolls one.
+const ENEMY_KINDS = {
+  franky: {
+    img: E_IMG,
+    name: (letter) => `Franky ${letter}`,
+    zodiac: null,
+    ultimates: [],
+    hasGuardPose: true,   // has a dedicated GUARD frame for a missed hit
+    hasClaw: true,        // swaps to a dedicated CLAW frame on impact, after its ATTACK windup
+    attackFrame: 'ATTACK',
+    floats: false,
+    size: ENEMY_SIZE,
+    idleMs: 650,
+    fastMove: false,
+  },
+  eyeflyer: {
+    img: EF_IMG,
+    name: (letter) => `Eye Flyer ${letter}`,
+    zodiac: 'CAPRICORN',
+    ultimates: ['FIRE', 'BEAM'],
+    hasGuardPose: false,  // no dedicated guard/dodge frame - falls back to flying away instead (see dodgeAway)
+    hasClaw: false,       // one frame (LASER-SHOOT) covers both the run-in and the hit
+    attackFrame: 'LASER-SHOOT',
+    floats: true,
+    size: Math.round(ENEMY_SIZE * 0.8), // 20% smaller than Franky/the player
+    idleMs: 220,  // flickers between its 2 idle frames much quicker than Franky's lumbering 650ms
+    fastMove: true, // a flying drone - crosses the gap quickly whenever it moves
+  },
+};
 
 function numTopSrc(n) { return C_IMG(`${NUMBER_WORDS[n - 1]}-TOP`); }
 function numBotSrc(n) { return C_IMG(`${NUMBER_WORDS[n - 1]}`); }
@@ -47,7 +82,6 @@ const ENEMY_MIN = 1;
 const ENEMY_MAX = 6;
 let enemyCount = ENEMY_MAX; // re-rolled in buildEnemies() at the start of every game
 const ENEMY_MAX_HP = 50;
-const ENEMY_SIZE = 384;          // px, square sprite box - same size as the player
 const ENEMY_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 // ENEMY_MAX fixed spots spread evenly across the RIGHT half of the screen only. Each game picks
 // a random set of them (all 6 when the squad is full), then letters A, B, C... go left to right.
@@ -94,6 +128,7 @@ let currentTarget = null; // the Franky shown in the top-right panel
 
 // ---------- dom refs ----------
 const dom = {
+  gameRoot: document.getElementById('gameRoot'),
   playerLevel: document.getElementById('playerLevel'),
   enemyLevel: document.getElementById('enemyLevel'),
   playerHpFill: document.getElementById('playerHpFill'),
@@ -109,8 +144,15 @@ const dom = {
   enemyRevealSlot: document.getElementById('enemyRevealSlot'),
   playerFighter: document.getElementById('playerFighter'),
   playerSprite: document.getElementById('playerSprite'),
+  fireballCharge: document.getElementById('fireballCharge'),
+  fireballChargeOuter: document.getElementById('fireballChargeOuter'),
+  fireballChargeCore: document.getElementById('fireballChargeCore'),
+  fireballWrap: document.getElementById('fireballWrap'),
   fireballFx: document.getElementById('fireballFx'),
   lightningFx: document.getElementById('lightningFx'),
+  beamEmitterFx: document.getElementById('beamEmitterFx'),
+  beamBodyWrap: document.getElementById('beamBodyWrap'),
+  beamHeadFx: document.getElementById('beamHeadFx'),
   screenFlash: document.getElementById('screenFlash'),
   battleArea: document.querySelector('.battle-area'),
   messageText: document.getElementById('messageText'),
@@ -162,28 +204,49 @@ function buildEnemies() {
   dom.enemyLayer.innerHTML = '';
   enemyCount = rand(ENEMY_MIN, ENEMY_MAX);
   enemies = enemySlots(enemyCount).map((slot, i) => {
+    // any squad slot can roll either kind, so a game can field a mixed group of Franky and Eye Flyer
+    const kindKey = Math.random() < 0.5 ? 'franky' : 'eyeflyer';
+    const kind = ENEMY_KINDS[kindKey];
+    const letter = ENEMY_LETTERS[i];
     const el = document.createElement('div');
-    el.className = 'fighter enemy-fighter';
+    el.className = 'fighter enemy-fighter' + (kind.floats ? ' floating' : '');
     el.style.left = `${slot.left}px`;
     el.style.bottom = `${slot.bottom}px`;
     el.style.zIndex = String(slot.z);
+    el.style.width = `${kind.size}px`;
+    el.style.height = `${kind.size}px`;
     el.innerHTML = `
-      <div class="sprite-wrap"><img src="${E_IMG('IDLE-1')}" alt="Franky ${ENEMY_LETTERS[i]}"></div>
+      <div class="sprite-wrap">
+        ${kind.floats ? '<div class="enemy-shadow"></div>' : ''}
+        <img src="${kind.img('IDLE-1')}" alt="${kind.name(letter)}">
+      </div>
       <div class="enemy-tag">
-        <span class="enemy-tag-name">${ENEMY_LETTERS[i]}</span>
+        <span class="enemy-tag-name">${letter}</span>
         <div class="mini-hp"><div class="mini-hp-fill"></div></div>
       </div>
       <div class="hit-zone"></div>`;
     dom.enemyLayer.appendChild(el);
-    const img = el.querySelector('.sprite-wrap img');
+    const spriteImg = el.querySelector('.sprite-wrap img');
+    if (kind.floats) {
+      // randomize each Eye Flyer's own bob so a squad of them doesn't drift in perfect unison
+      spriteImg.style.setProperty('--bob-x', `${rand(10, 26)}`);
+      spriteImg.style.setProperty('--bob-y', `${rand(12, 22)}`);
+      spriteImg.style.animationDuration = `${(1.8 + Math.random() * 1.2).toFixed(2)}s`;
+      spriteImg.style.animationDelay = `-${(Math.random() * 3).toFixed(2)}s`;
+    }
     return {
-      name: `Franky ${ENEMY_LETTERS[i]}`,
+      kind: kindKey,
+      img: kind.img,
+      size: kind.size,
+      idleMs: kind.idleMs,
+      fastMove: kind.fastMove,
+      name: kind.name(letter),
       hp: ENEMY_MAX_HP, maxHp: ENEMY_MAX_HP,
-      slot, el, img,
+      slot, el,
       hpFill: el.querySelector('.mini-hp-fill'),
       hitZone: el.querySelector('.hit-zone'),
       idleTimer: null, idleFrame: 1,
-      setSprite(frame) { img.src = E_IMG(frame); },
+      setSprite(frame) { spriteImg.src = kind.img(frame); },
     };
   });
   currentTarget = enemies[0];
@@ -237,7 +300,7 @@ function startIdle(actor) {
   actor.idleTimer = setInterval(() => {
     actor.idleFrame = actor.idleFrame === 1 ? 2 : 1;
     actor.setSprite(`IDLE-${actor.idleFrame}`);
-  }, 650);
+  }, actor.idleMs || 650); // each enemy kind can flicker its 2 idle frames at its own rate
 }
 function stopIdle(actor) {
   if (actor.idleTimer) clearInterval(actor.idleTimer);
@@ -434,11 +497,26 @@ const SPRITE_BOUNDS = {
   [P_IMG('IDLE-1')]: { width: 550, left: 170, right: 380 },
   [E_IMG('ATTACK')]: { width: 550, left: 63, right: 494 },
   [E_IMG('IDLE-1')]: { width: 550, left: 153, right: 396 },
+  // Eye Flyer's canvas is 2048x2048 (vs. the 550x550 Franky/player canvases), measured the same way
+  [EF_IMG('IDLE-1')]: { width: 2048, left: 366, right: 1729 },
+  [EF_IMG('LASER-SHOOT')]: { width: 2048, left: 526, right: 1729 },
 };
 function visibleEdgeFraction(src, edge) {
   const b = SPRITE_BOUNDS[src];
   if (!b) return edge === 'left' ? 0 : 1; // unknown frame - fall back to full box edge
   return edge === 'left' ? b.left / b.width : b.right / b.width;
+}
+
+// Converts a screen-space X (from getBoundingClientRect, e.g. a fighter's hand) into the design-
+// space X used for absolute left/right placement inside #gameRoot. #gameRoot scales from its own
+// centre (960px), so dividing a screen X by currentScale alone is only correct when the window's
+// aspect ratio happens to match the 1920x1080 design canvas exactly; any other aspect ratio
+// letterboxes #gameRoot off-centre from the viewport's left edge, which must be subtracted first.
+// (Delta/width measurements such as gaps and sprite widths don't need this - that constant offset
+// cancels out when you subtract two screen positions, which is why computeApproachDx etc. above
+// can divide by scale directly.)
+function toDesignX(screenX) {
+  return (screenX - dom.gameRoot.getBoundingClientRect().left) / (currentScale || 1);
 }
 
 // measures the live gap between the two fighters' actual drawn pixels (not just their
@@ -484,30 +562,77 @@ async function advance(fighterEl, dx, dy, ms = 380) {
 // its two fire frames, using the same real-pixel-edge measurement as the melee approach.
 const FIREBALL_FRAMES = ['Image/Effect/Maeries/BALL FIRE/FIREBALL-1.png', 'Image/Effect/Maeries/BALL FIRE/FIREBALL-2.png'];
 const FIREBALL_LAUNCH_BOTTOM = 240; // matches .fireball-fx bottom: Amnuay's hand height
+
+// charges a glow at Amnuay's outstretched hand before the wave ultimate fires: it grows in place
+// over FIREBALL_CHARGE_MS, and only once it's grown to size does flyFireball below launch the shot.
+// Two overlapping layers (a soft outer halo + a tighter bright core, like the fireball's own
+// glow/core pair) scale up concentrically about the already-centred point, with the core
+// outgrowing the halo slightly less, so they read as one deepening ball of energy rather than a
+// single flat circle.
+const FIREBALL_CHARGE_MS = 550;
+const FIREBALL_CHARGE_HALF = 75; // half of .fireball-charge's fixed 150px width/height
+// the fingertips in the POWER-1 pose sit above FIREBALL_LAUNCH_BOTTOM (that constant is tuned for
+// the fireball sprite's own bottom edge, not the hand), so the charge glow needs this extra lift
+// to centre on them instead of on the heel of the hand.
+const FIREBALL_CHARGE_HAND_LIFT = 67;
+async function chargeFireballGlow() {
+  const charge = dom.fireballCharge;
+  const layers = [
+    { el: dom.fireballChargeOuter, fromScale: 0.15, toScale: 1.3, fromOpacity: 0.3, toOpacity: 0.85 },
+    // the core is fully opaque throughout the charge, not translucent like the outer halo - only
+    // its size grows
+    { el: dom.fireballChargeCore, fromScale: 0.3, toScale: 1.05, fromOpacity: 1, toOpacity: 1 },
+  ];
+  const playerRect = dom.playerFighter.getBoundingClientRect();
+  const handX = toDesignX(playerRect.left + visibleEdgeFraction(P_IMG('POWER-1'), 'right') * playerRect.width);
+
+  charge.style.left = `${handX - FIREBALL_CHARGE_HALF}px`;
+  charge.style.bottom = `${FIREBALL_LAUNCH_BOTTOM - FIREBALL_CHARGE_HALF + FIREBALL_CHARGE_HAND_LIFT}px`;
+
+  layers.forEach(({ el, fromScale, fromOpacity }) => {
+    el.style.transition = 'none';
+    el.style.transform = `scale(${fromScale})`;
+    el.style.opacity = String(fromOpacity); // starts faint and see-through, solidifying as it grows
+  });
+  void charge.offsetWidth; // flush so the grow transition below actually animates
+  layers.forEach(({ el, toScale, toOpacity }) => {
+    el.style.transition = `transform ${FIREBALL_CHARGE_MS}ms ease-in, opacity ${FIREBALL_CHARGE_MS}ms ease-in`;
+    el.style.transform = `scale(${toScale})`;
+    el.style.opacity = String(toOpacity); // nearly solid once it's reached full size
+  });
+
+  await wait(FIREBALL_CHARGE_MS);
+  layers.forEach(({ el }) => {
+    el.style.transition = 'opacity 0.12s linear';
+    el.style.opacity = '0'; // fades out right as the fireball itself appears in its place
+  });
+}
 async function flyFireball(target) {
+  const wrap = dom.fireballWrap;
   const fb = dom.fireballFx;
   const playerRect = dom.playerFighter.getBoundingClientRect();
   const enemyRect = target.el.getBoundingClientRect();
   const scale = currentScale || 1;
-  const fbWidthDesign = fb.getBoundingClientRect().width / scale || 170;
+  const fbWidthDesign = wrap.getBoundingClientRect().width / scale || 170;
 
-  const startX = (playerRect.left + visibleEdgeFraction(P_IMG('POWER-1'), 'right') * playerRect.width) / scale;
-  const endX = (enemyRect.left + visibleEdgeFraction(E_IMG('IDLE-1'), 'left') * enemyRect.width) / scale;
+  const startX = toDesignX(playerRect.left + visibleEdgeFraction(P_IMG('POWER-1'), 'right') * playerRect.width);
+  const endX = toDesignX(enemyRect.left + visibleEdgeFraction(target.img('IDLE-1'), 'left') * enemyRect.width);
 
   const launchX = startX - fbWidthDesign * 0.15; // emits just past the outstretched hands
   // lands with its glowing core inside the target's body, so its tail is already clear of the
   // Franky standing next to the target (same-row neighbours leave a ~86px gap)
   const impactX = endX - fbWidthDesign * 0.35;
-  // aim at the same chest height on the target as the original single-Franky shot (170/384 of the box)
-  const impactBottom = target.slot.bottom + ENEMY_SIZE * (170 / 384);
+  // aim at the same chest proportion on the target as the original single-Franky shot (170/384 of
+  // its own box - Eye Flyer's smaller box still scales correctly since this is a fraction of it)
+  const impactBottom = target.slot.bottom + target.size * (170 / 384);
 
-  fb.style.transition = 'none';
-  fb.style.left = `${launchX}px`;
-  fb.style.setProperty('--fx', '0px');
-  fb.style.setProperty('--fy', '0px');
-  fb.style.opacity = '1';
-  void fb.offsetWidth; // flush so the travel transition below actually animates
-  fb.style.transition = '';
+  wrap.style.transition = 'none';
+  wrap.style.left = `${launchX}px`;
+  wrap.style.setProperty('--fx', '0px');
+  wrap.style.setProperty('--fy', '0px');
+  wrap.style.opacity = '1';
+  void wrap.offsetWidth; // flush so the travel transition below actually animates
+  wrap.style.transition = '';
 
   let frame = 0;
   const flicker = setInterval(() => {
@@ -515,14 +640,14 @@ async function flyFireball(target) {
     fb.src = FIREBALL_FRAMES[frame];
   }, 70);
 
-  const stopZ = trackEffectZ(fb, target); // flies behind any Franky standing in front of its path
-  fb.style.setProperty('--fx', `${impactX - launchX}px`);
-  fb.style.setProperty('--fy', `${FIREBALL_LAUNCH_BOTTOM - impactBottom}px`);
-  await wait(200); // fast - matches "พุ่งไปชนด้วยความเร็ว"
+  const stopZ = trackEffectZ(wrap, target); // flies behind any Franky standing in front of its path
+  wrap.style.setProperty('--fx', `${impactX - launchX}px`);
+  wrap.style.setProperty('--fy', `${FIREBALL_LAUNCH_BOTTOM - impactBottom}px`);
+  await wait(220); // fast - matches "พุ่งไปชนด้วยความเร็ว" (slowed 10% from the original 200ms so it reads clearly)
 
   clearInterval(flicker);
   stopZ();
-  fb.style.opacity = '0';
+  wrap.style.opacity = '0';
 }
 
 // quick white strobe over the whole scene, like a lightning flash lighting up the sky
@@ -553,8 +678,8 @@ async function strikeLightning(targets) {
     }
     const enemyRect = target.el.getBoundingClientRect();
     const centerX = (enemyRect.left + enemyRect.width / 2) / scale;
-    // the -70 nudge was tuned for a 384px Franky; keep the same proportion for the smaller squad
-    lf.style.left = `${centerX - lfWidthDesign / 2 - 70 * (ENEMY_SIZE / 384)}px`;
+    // the -70 nudge was tuned for a 384px Franky; keep the same proportion for this target's own size
+    lf.style.left = `${centerX - lfWidthDesign / 2 - 70 * (target.size / 384)}px`;
     lf.style.bottom = `${target.slot.bottom - 10}px`; // bolt lands at this Franky's feet
     // at this Franky's depth: a bolt on a back-row Franky goes behind the front row
     lf.style.zIndex = String(target.slot.z + 1);
@@ -577,6 +702,122 @@ async function strikeLightning(targets) {
   bolts.slice(1).forEach((lf) => lf.remove());
 }
 
+// Eye Flyer's "eye" (where its BEAM ultimate is emitted from) as a fraction of its own sprite box -
+// measured directly off the IDLE-1/LASER-SHOOT artwork, which is a 1:1 canvas, so these fractions
+// land on the same spot once drawn into its on-screen 384x384 box, no further correction needed.
+const EYE_FLYER_EYE_X_FRAC = 0.368; // from the box's left edge
+const EYE_FLYER_EYE_Y_FRAC = 0.472; // from the box's bottom edge
+
+// BEAM ultimate: a 3-part laser - an emitter fixed on Eye Flyer's own eye, a body that stretches to
+// bridge the gap, and a head (the part that actually reaches and hits Amnuay). The body's scaleX
+// and the head's travel share one CSS transition/duration, so the beam visibly grows out of the
+// emitter instead of a bolt flying the whole way across like the fireball/lightning do.
+// the beam's travel speed is fixed (px of growth per ms), not a fixed duration, so a farther cast
+// (a bigger eye-to-player gap) takes proportionally longer instead of visibly rushing to catch up
+const BEAM_SPEED = 2; // design-px per ms
+const BEAM_MIN_MS = 350; // floor so even a very close cast is still easy to see
+const BEAM_EMITTER_SIZE = 450;       // explicit requested size for the emitter
+const BEAM_HEAD_H_FRAC = 0.7;        // head stays a bit smaller, as the leading tip
+const BEAM_HEAD_ASPECT = 825 / 504;  // BEAM-HEAD.png's own content aspect ratio - keeps it from distorting
+const BEAM_BODY_H_FRAC = 0.55;       // body reads thinner than the two end orbs, same as the Beam.png reference
+// matches .beam-body-wrap's fixed box; comfortably longer than the farthest possible eye-to-player
+// gap (~1050px, from the rightmost squad slot) so the body can always stretch all the way to the head
+const BEAM_BODY_BASE_WIDTH = 1200;
+async function fireBeam(attacker, target) {
+  const emitter = dom.beamEmitterFx;
+  const bodyWrap = dom.beamBodyWrap;
+  const head = dom.beamHeadFx;
+
+  const emitterSize = BEAM_EMITTER_SIZE;
+  const headH = BEAM_EMITTER_SIZE * BEAM_HEAD_H_FRAC;
+  const headW = headH * BEAM_HEAD_ASPECT;
+  const bodyH = BEAM_EMITTER_SIZE * BEAM_BODY_H_FRAC;
+
+  const attackerRect = attacker.el.getBoundingClientRect();
+  const eyeX = toDesignX(attackerRect.left + EYE_FLYER_EYE_X_FRAC * attackerRect.width);
+  const eyeBottom = attacker.slot.bottom + attacker.size * EYE_FLYER_EYE_Y_FRAC;
+
+  const targetRect = target.getBoundingClientRect();
+  // the point on Amnuay the beam should actually touch - his own visible side edge, facing the attacker
+  const targetEdgeX = toDesignX(targetRect.left + visibleEdgeFraction(P_IMG('IDLE-1'), 'right') * targetRect.width);
+  const targetBottom = FIREBALL_LAUNCH_BOTTOM; // same chest height the fireball/lightning aim for
+
+  // the straight line from the emitter (eyeX, eyeBottom) to that point - its angle is shared by all
+  // 3 parts so the beam tilts to point straight at Amnuay instead of staying level and kinking where
+  // the head meets the body
+  const horizDist = eyeX - targetEdgeX; // always positive - Amnuay is to the attacker's left
+  const vertDist = targetBottom - eyeBottom; // + if the target point sits higher than the eye, else -
+  const travelDist = Math.hypot(horizDist, vertDist); // true emitter-to-target distance (the beam's length)
+  const angleDeg = Math.atan2(vertDist, horizDist) * 180 / Math.PI;
+  // the head's own tip sticks out headW beyond its pinned (right) edge, so the body - which runs
+  // from the emitter up to that same pinned edge - only needs to cover the rest of the distance;
+  // stretching it the *full* travelDist instead would leave a headW-wide gap between the two
+  const bodyReach = Math.max(travelDist - headW, 0.001);
+
+  emitter.style.transition = 'none';
+  emitter.style.width = `${emitterSize}px`;
+  emitter.style.height = `${emitterSize}px`;
+  emitter.style.left = `${eyeX - emitterSize / 2}px`;
+  emitter.style.bottom = `${eyeBottom - emitterSize / 2}px`;
+  emitter.style.zIndex = String(attacker.slot.z);
+  emitter.style.transform = `rotate(${angleDeg}deg)`;
+  emitter.style.opacity = '1';
+
+  bodyWrap.style.transition = 'none';
+  bodyWrap.style.width = `${BEAM_BODY_BASE_WIDTH}px`;
+  bodyWrap.style.height = `${bodyH}px`;
+  bodyWrap.style.left = `${eyeX - BEAM_BODY_BASE_WIDTH}px`;
+  bodyWrap.style.bottom = `${eyeBottom - bodyH / 2}px`;
+  bodyWrap.style.zIndex = String(attacker.slot.z);
+  // transform-origin is "right center", pinned at the emitter - scaleX happens first (stretching
+  // the bar along its own, still-horizontal axis), then the whole stretched bar is rotated about
+  // that same pinned point, so it always meets the emitter dead-on regardless of the tilt
+  bodyWrap.style.transform = `rotate(${angleDeg}deg) scaleX(0.001)`;
+  bodyWrap.style.opacity = '1';
+
+  head.style.transition = 'none';
+  head.style.width = `${headW}px`;
+  head.style.height = `${headH}px`;
+  head.style.left = `${eyeX - headW}px`; // starts tucked right at the emitter (its right edge, where its tail is, meets eyeX)
+  head.style.bottom = `${eyeBottom - headH / 2}px`;
+  // transform-origin is "right center" too, the same pinned point as the body, so translating it
+  // along its own local x-axis after rotating keeps its right edge glued to the body's far end.
+  // It also starts scaled down to nothing, same as the body's scaleX(0.001), so it visibly grows
+  // out of the emitter alongside the body instead of sliding across already fully-sized - a full-size
+  // head barely has to move at all to reach a close target, which read as "lagging behind" the body.
+  head.style.transform = `rotate(${angleDeg}deg) translateX(0px) scale(0.001)`;
+  head.style.zIndex = String(attacker.slot.z + 1);
+  head.style.opacity = '1';
+  void bodyWrap.offsetWidth; // flush so the grow transitions below actually animate
+
+  // a fixed speed instead of a fixed duration: the farthest squad slot (the biggest distance) no
+  // longer rushes to cover more ground in the same time as a close one - it just takes proportionally
+  // longer
+  const beamMs = Math.max(BEAM_MIN_MS, travelDist / BEAM_SPEED);
+  const stopZ = trackAttackerZ({ el: head, slot: attacker.slot }); // same depth rules as a Franky/Eye Flyer running at Amnuay
+  bodyWrap.style.transition = `transform ${beamMs}ms linear`;
+  // no upper clamp: the body must always be able to stretch exactly as far as the head's pinned
+  // edge, even if a future tuning change pushes bodyReach past BEAM_BODY_BASE_WIDTH
+  bodyWrap.style.transform = `rotate(${angleDeg}deg) scaleX(${bodyReach / BEAM_BODY_BASE_WIDTH})`;
+  head.style.transition = `transform ${beamMs}ms linear`;
+  // the head's own left edge is its bright tip (its trailing flare runs off to the right, toward its
+  // own pinned right edge), so sliding it out by (headW - travelDist) along its local axis - not just
+  // -travelDist - is what actually lands that tip exactly on the target point, headW short of the
+  // pinned origin's own straight-line travel. scale(1) grows it back to full size over the same
+  // transition, finishing exactly on target right as it reaches its real size.
+  head.style.transform = `rotate(${angleDeg}deg) translateX(${headW - travelDist}px) scale(1)`;
+
+  await wait(beamMs);
+  stopZ();
+
+  emitter.style.transition = 'opacity 0.1s linear';
+  bodyWrap.style.transition = 'opacity 0.1s linear';
+  head.style.transition = 'opacity 0.1s linear';
+  emitter.style.opacity = '0';
+  bodyWrap.style.opacity = '0';
+  head.style.opacity = '0';
+}
+
 async function retreat(fighterEl, ms = 380) {
   fighterEl.style.setProperty('--dx', `0px`);
   fighterEl.style.setProperty('--dy', `0px`);
@@ -591,15 +832,32 @@ function shakeScreen() {
   el.classList.add('screen-shake');
 }
 
+// anim may be null (an Eye Flyer miss, which has no dedicated dodge pose): then nothing is set and
+// no shake/flash plays - whatever pose the target already has (its own floating idle) just continues
 async function playHitReaction(el, sprite, anim, holdMs = 350) {
   if (anim === 'ATTACKED') {
     el.classList.add('flash-white');
     shakeScreen();
   }
-  el.classList.add('hit-shake');
-  sprite(anim);
+  if (anim) {
+    el.classList.add('hit-shake');
+    sprite(anim);
+  }
   await wait(holdMs);
   el.classList.remove('hit-shake', 'flash-white');
+}
+
+// Eye Flyer's stand-in for a guard/dodge pose: since it has no dedicated frame, a miss instead has
+// it dart off to the right quickly, then drift back to its own spot slowly and gradually.
+const EYEFLYER_DODGE_DX = 90;
+const EYEFLYER_DODGE_OUT_MS = 150;  // matches .fast-move's own transition-duration (0.15s)
+const EYEFLYER_DODGE_BACK_MS = 380; // matches .fighter's base transition-duration (0.38s) - a slow drift back
+async function dodgeAway(el, fast) {
+  if (fast) el.classList.add('fast-move'); // quick dart away
+  await advance(el, EYEFLYER_DODGE_DX, 0, fast ? EYEFLYER_DODGE_OUT_MS : EYEFLYER_DODGE_BACK_MS);
+  if (fast) el.classList.remove('fast-move'); // then glides back at its normal, slower pace
+  await wait(80);
+  await retreat(el, EYEFLYER_DODGE_BACK_MS);
 }
 
 // ---------- combat math ----------
@@ -649,7 +907,7 @@ async function performPlayerAttack(card, move, target) {
     // run all the way to this Franky's real spot: horizontally into its body, vertically to its row
     const dx = computeApproachDx(
       dom.playerFighter, target.el, true,
-      P_IMG(moverFrame), E_IMG('IDLE-1')
+      P_IMG(moverFrame), target.img('IDLE-1')
     );
     const dy = computeApproachDy(dom.playerFighter, target.el);
     await advance(dom.playerFighter, dx, dy, moveMs);
@@ -668,11 +926,13 @@ async function performPlayerAttack(card, move, target) {
     setPlayerSprite(normalFrame);
     const r = computeNormalDamage(card.atk, state.player.level, move.enemyDef, state.enemy.level);
     damage = r.damage; defended = r.defended;
-    animName = defended ? 'GUARD' : 'ATTACKED';
+    // Eye Flyer has no dedicated guard/dodge frame - a miss just leaves it floating in its own idle
+    animName = defended ? (ENEMY_KINDS[target.kind].hasGuardPose ? 'GUARD' : null) : 'ATTACKED';
     setMessage(defended ? `${target.name} ป้องกันได้! ไม่เสียพลัง` : `Amnuay โจมตีโดน! ${target.name} เสียพลัง ${damage}`);
   }
 
   if (isFireball) {
+    await chargeFireballGlow(); // glow builds at Amnuay's hand first; the shot fires only once it's grown
     await flyFireball(target); // the fireball's flight *is* the travel/impact beat for this move
   } else if (isLightning) {
     await strikeLightning(target); // the bolt's strike *is* the impact beat for this move
@@ -699,8 +959,14 @@ async function performPlayerAttack(card, move, target) {
     startIdle(playerActor);
   })();
 
-  // the target reacts (ATTACKED/GUARD) right away, on its own normal hold - not delayed by Amnuay's pose
-  await playHitReaction(target.el, (f) => target.setSprite(f), animName);
+  if (!animName) {
+    // no dedicated guard/dodge pose for this kind - it flies off to the right and glides back instead
+    startIdle(target);
+    await dodgeAway(target.el, target.fastMove);
+  } else {
+    // the target reacts (ATTACKED/GUARD) right away, on its own normal hold - not delayed by Amnuay's pose
+    await playHitReaction(target.el, (f) => target.setSprite(f), animName);
+  }
   await attackerHome;
 
   if (target.hp <= 0) {
@@ -757,9 +1023,11 @@ async function performStormAttack(card, move) {
 // lifted over Amnuay. Returns a stop function.
 function visibleSpan(el) {
   const r = el.getBoundingClientRect();
-  // Franky's body silhouette (idle frame); claws/arms poking out are ignored, otherwise unknown
-  // frames would count as the whole 384px box and an attacker could never be "clear" at Amnuay
-  const src = E_IMG('IDLE-1');
+  // each enemy's own body silhouette (idle frame); claws/arms/wings poking out are ignored,
+  // otherwise unknown frames would count as the whole 384px box and an attacker could never be
+  // "clear" at Amnuay
+  const enemy = enemies.find((e) => e.el === el);
+  const src = enemy ? enemy.img('IDLE-1') : E_IMG('IDLE-1');
   return { left: r.left + visibleEdgeFraction(src, 'left') * r.width, right: r.left + visibleEdgeFraction(src, 'right') * r.width };
 }
 function trackAttackerZ(attacker) {
@@ -839,25 +1107,84 @@ function trackEffectZ(el, target) {
 
 // how deep Franky's body goes into Amnuay's visible width when it lands a claw
 const ENEMY_BODY_OVERLAP = 0.5;
+// an enemy's approach/retreat transition duration - must match the CSS: .fighter's own default
+// (0.38s) normally, or .fast-move's (0.15s) for a kind flagged fastMove (Eye Flyer: a flying drone)
+const ENEMY_MOVE_MS = 380;
+const ENEMY_FAST_MOVE_MS = 150;
 
-async function performEnemyAttack(attacker, enemyCard, playerDef) {
+// Eye Flyer's two zodiac-triggered ultimates: FIRE is the same crash-in motion as its normal
+// attack, just stronger and (like every ultimate in this game) guard-proof; BEAM is a ranged,
+// stand-still shot (see fireBeam above).
+const EYEFLYER_FIRE_MULT = 1.35;
+const EYEFLYER_BEAM_MULT = 1.7;
+
+async function performEnemyAttack(attacker, enemyCard, playerDef, move = { type: 'normal' }) {
   stopIdle(attacker);
   stopIdle(playerActor); // player is the defender here; keep its sprite under manual control too
-  const stopZ = trackAttackerZ(attacker); // behind the other Franky while passing them, over Amnuay once clear
-  attacker.setSprite('ATTACK');
-  // measured from Franky's BODY (idle silhouette), not the ATTACK frame's outstretched arm:
-  // the claw frame reaches far less than that arm, so Franky has to walk right into Amnuay
-  // and visibly cover him on the hit
+
+  const kind = ENEMY_KINDS[attacker.kind];
+  const isUltimate = move.type === 'ultimate';
+  const isBeam = isUltimate && move.power === 'BEAM';       // ranged - Eye Flyer stays put
+  const isFireAttack = isUltimate && move.power === 'FIRE'; // same crash-in motion as normal, just stronger
+
+  if (isBeam) {
+    attacker.setSprite(kind.attackFrame); // LASER-SHOOT: its eye is already lit up, ready to fire
+    const damage = computeUltimateDamage(enemyCard.atk, state.enemy.level, state.player.level, EYEFLYER_BEAM_MULT);
+    setMessage(`${attacker.name} ใช้ท่าไม้ตาย "ยิงลำแสง"! ยิงใส่ Amnuay แรง ${damage}`);
+
+    await fireBeam(attacker, dom.playerFighter); // the beam's own travel *is* the impact beat for this move
+
+    state.player.hp = clamp(state.player.hp - damage, 0, state.player.maxHp);
+    renderBars();
+
+    const attackerHome = (async () => {
+      await wait(500); // ranged ultimate: linger on its pose a bit, like the player's own wave/lightning do
+      attacker.setSprite('IDLE-1');
+      startIdle(attacker);
+    })();
+
+    await playHitReaction(dom.playerFighter, setPlayerSprite, 'ATTACKED');
+    await attackerHome;
+
+    if (state.player.hp <= 0) {
+      setPlayerSprite('DEAD');
+      dom.playerFighter.classList.add('dead');
+      return true;
+    }
+    setPlayerSprite('IDLE-1');
+    startIdle(playerActor);
+    return false;
+  }
+
+  // normal attack, and the FIRE ultimate: both crash straight into Amnuay, just with a different
+  // pose and (for the ultimate) stronger, guard-proof damage
+  const stopZ = trackAttackerZ(attacker); // behind the other enemies while passing them, over Amnuay once clear
+  const moveFrame = isFireAttack ? 'FIRE ATTACK' : kind.attackFrame;
+  attacker.setSprite(moveFrame);
+  if (attacker.fastMove) attacker.el.classList.add('fast-move'); // a flying drone - crosses the gap quickly
+  const moveMs = attacker.fastMove ? ENEMY_FAST_MOVE_MS : ENEMY_MOVE_MS;
+  // measured from the attacker's own BODY (idle silhouette), not its attack frame's reach: it has
+  // to walk right into Amnuay and visibly cover him on the hit
   const enemyDx = computeApproachDx(
     attacker.el, dom.playerFighter, false,
-    E_IMG('IDLE-1'), P_IMG('IDLE-1'), ENEMY_BODY_OVERLAP
+    attacker.img('IDLE-1'), P_IMG('IDLE-1'), ENEMY_BODY_OVERLAP
   );
   const enemyDy = computeApproachDy(attacker.el, dom.playerFighter);
-  await advance(attacker.el, enemyDx, enemyDy);
+  await advance(attacker.el, enemyDx, enemyDy, moveMs);
 
-  attacker.setSprite('CLAW');
-  const { damage, defended } = computeNormalDamage(enemyCard.atk, state.enemy.level, playerDef, state.player.level);
-  setMessage(defended ? `Amnuay ป้องกันการโจมตีของ ${attacker.name} ได้!` : `${attacker.name} โจมตีโดน! Amnuay เสียพลัง ${damage}`);
+  // Franky swaps to its dedicated claw frame on impact; Eye Flyer only has the one frame, so it keeps it
+  if (kind.hasClaw) attacker.setSprite('CLAW');
+
+  let damage, defended;
+  if (isFireAttack) {
+    damage = computeUltimateDamage(enemyCard.atk, state.enemy.level, state.player.level, EYEFLYER_FIRE_MULT);
+    defended = false;
+    setMessage(`${attacker.name} ใช้ท่าไม้ตาย "พุ่งชนเพลิง"! โจมตีโดน Amnuay เสียพลัง ${damage}`);
+  } else {
+    const r = computeNormalDamage(enemyCard.atk, state.enemy.level, playerDef, state.player.level);
+    damage = r.damage; defended = r.defended;
+    setMessage(defended ? `Amnuay ป้องกันการโจมตีของ ${attacker.name} ได้!` : `${attacker.name} โจมตีโดน! Amnuay เสียพลัง ${damage}`);
+  }
   await wait(120);
 
   state.player.hp = clamp(state.player.hp - damage, 0, state.player.maxHp);
@@ -866,7 +1193,8 @@ async function performEnemyAttack(attacker, enemyCard, playerDef) {
   // attacker snaps back to idle right away; the defender holds its reaction pose on its own clock
   attacker.setSprite('IDLE-1');
   const attackerHome = (async () => {
-    await retreat(attacker.el);
+    await retreat(attacker.el, moveMs);
+    if (attacker.fastMove) attacker.el.classList.remove('fast-move');
     stopZ();
     attacker.el.style.zIndex = String(attacker.slot.z);
     startIdle(attacker);
@@ -960,7 +1288,14 @@ async function resolveRound(playerCard, move, target) {
       const enemy = turn.who;
       if (enemy.hp <= 0) continue; // knocked out earlier this round, loses its turn
       renderEnemyReveal(enemy, turn.card);
-      const playerDown = await performEnemyAttack(enemy, turn.card, playerCard.def);
+      // a zodiac-matching card (e.g. Eye Flyer's own CAPRICORN) unlocks a random pick among that
+      // kind's own ultimates, the same way the player's SAGITTARIUS card unlocks POWER_MOVES
+      const enemyKind = ENEMY_KINDS[enemy.kind];
+      let enemyMove = { type: 'normal' };
+      if (enemyKind.zodiac && turn.card.zodiac === enemyKind.zodiac && enemyKind.ultimates.length) {
+        enemyMove = { type: 'ultimate', power: enemyKind.ultimates[rand(0, enemyKind.ultimates.length - 1)] };
+      }
+      const playerDown = await performEnemyAttack(enemy, turn.card, playerCard.def, enemyMove);
       if (playerDown) return { playerDown: true, downed };
     }
     await wait(250);
