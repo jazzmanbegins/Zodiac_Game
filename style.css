@@ -5,6 +5,9 @@ html, body {
   font-family: 'Poppins', 'Noto Sans Thai', sans-serif;
   overflow: hidden;
 }
+/* browsers give buttons their own system font; make every button use the game font
+   (Poppins for Latin, Noto Sans Thai for Thai) */
+button { font-family: inherit; }
 
 .viewport {
   width: 100vw; height: 100vh;
@@ -119,20 +122,74 @@ html, body {
 .reveal-slot-player { left: 28px; justify-content: flex-start; }
 .reveal-slot-enemy { right: 28px; justify-content: flex-end; }
 .reveal-card-mini { position: relative; width: 150px; height: 219px; flex-shrink: 0; }
+.reveal-wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.reveal-caption {
+  font-size: 16px; font-weight: 800; color: #f7e9bd;
+  background: rgba(0,0,0,0.6); border: 1px solid #d4af37; border-radius: 6px; padding: 2px 10px;
+}
 .reveal-card-mini .card-layer { position: absolute; inset: 0; width: 100%; height: 100%; }
 
 /* ---------- Fighters ---------- */
+/* --dx / --dy: how far a fighter has run from its home spot (enemies sit at different depths,
+   so reaching one takes both a horizontal and a vertical move) */
 .fighter {
   position: absolute; bottom: 70px; width: 384px; height: 384px;
-  --dx: 0px;
-  z-index: 1;
-  transform: translateX(var(--dx));
+  --dx: 0px; --dy: 0px;
+  z-index: 3;
+  transform: translate(var(--dx), var(--dy));
   transition: transform 0.38s cubic-bezier(.35,.1,.3,1);
 }
-.fighter.on-top { z-index: 5; }
 .fighter.fast-move { transition-duration: 0.15s; }
-.player-fighter { left: 430px; }
-.enemy-fighter { right: 430px; }
+.player-fighter { left: 430px; z-index: 4; } /* PLAYER_HOME_Z in game.js */
+/* enemy left/bottom/z-index are set per slot by game.js */
+.enemy-fighter { width: 384px; height: 384px; } /* same size as the player */
+/* only .hit-zone takes clicks: a front-row Franky's transparent sprite box must not block clicks on the back-row Franky behind it */
+.enemy-fighter { pointer-events: none; }
+
+/* name + mini HP bar floating over each enemy's head */
+.enemy-tag {
+  position: absolute; top: 4%; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 6px;
+  pointer-events: none;
+}
+.enemy-tag-name {
+  font-size: 16px; font-weight: 800; color: #f7e9bd;
+  text-shadow: 0 1px 3px rgba(0,0,0,0.9);
+}
+.mini-hp {
+  width: 90px; height: 9px; border-radius: 5px;
+  background: #241d0f; border: 1px solid #5c4c1e; overflow: hidden;
+}
+.mini-hp-fill {
+  height: 100%; width: 100%;
+  background: linear-gradient(90deg, #7a0d0d, #e21f1f, #ff5a3c);
+  transition: width 0.45s ease;
+}
+.enemy-fighter.dead .enemy-tag { opacity: 0.35; }
+/* 7s after dying (see ENEMY_CORPSE_MS) a Franky slowly fades out, then stays hidden */
+.enemy-fighter.faded {
+  opacity: 0; visibility: hidden;
+  transition: opacity 2.5s ease, visibility 0s linear 2.5s;
+}
+
+/* clickable body area (matches the visible Franky silhouette, so neighbours never steal clicks) */
+.hit-zone {
+  position: absolute; left: 28%; right: 28%; top: 14%; bottom: 13%; /* feet sit at ~86% of the box */
+  pointer-events: none;
+}
+.enemy-fighter.targetable .hit-zone { pointer-events: auto; cursor: pointer; }
+.enemy-fighter.targetable .hit-zone::after {
+  content: ''; position: absolute; left: -12%; right: -12%; bottom: -6px; height: 22px;
+  border-radius: 50%; border: 3px solid rgba(255,224,102,0.55);
+  animation: targetPulse 0.9s ease-in-out infinite alternate;
+}
+.enemy-fighter.targetable:has(.hit-zone:hover) .hit-zone::after {
+  border-color: #ffe066; box-shadow: 0 0 14px #ffe066;
+}
+.enemy-fighter.targetable:has(.hit-zone:hover) .sprite-wrap img {
+  filter: drop-shadow(0 0 10px #ffe066) drop-shadow(0 10px 8px rgba(0,0,0,0.45));
+}
+@keyframes targetPulse { from { opacity: 0.45; } to { opacity: 1; } }
 
 .sprite-wrap { width: 100%; height: 100%; position: relative; }
 .sprite-wrap img {
@@ -144,9 +201,9 @@ html, body {
 /* ---------- Wave-ultimate fireball projectile ---------- */
 .fireball-fx {
   position: absolute; bottom: 240px; left: 0; width: 170px; height: 113px;
-  z-index: 3;
-  --fx: 0px;
-  transform: translateX(var(--fx));
+  z-index: 8;
+  --fx: 0px; --fy: 0px;
+  transform: translate(var(--fx), var(--fy));
   opacity: 0;
   pointer-events: none;
   image-rendering: pixelated;
@@ -157,7 +214,7 @@ html, body {
 /* ---------- Lightning-ultimate strike on Franky ---------- */
 .lightning-fx {
   position: absolute; bottom: 60px; left: 0; width: 320px; height: 560px;
-  z-index: 4;
+  z-index: 9;
   opacity: 0;
   pointer-events: none;
   image-rendering: pixelated;
@@ -168,11 +225,11 @@ html, body {
 .fighter.dead .sprite-wrap img { filter: drop-shadow(0 4px 4px rgba(0,0,0,0.35)) brightness(0.85); }
 .fighter.hit-shake { animation: hitShake 0.32s ease; }
 @keyframes hitShake {
-  0% { transform: translateX(var(--dx)); }
-  25% { transform: translateX(calc(var(--dx) - 10px)); }
-  50% { transform: translateX(calc(var(--dx) + 10px)); }
-  75% { transform: translateX(calc(var(--dx) - 6px)); }
-  100% { transform: translateX(var(--dx)); }
+  0% { transform: translate(var(--dx), var(--dy)); }
+  25% { transform: translate(calc(var(--dx) - 10px), var(--dy)); }
+  50% { transform: translate(calc(var(--dx) + 10px), var(--dy)); }
+  75% { transform: translate(calc(var(--dx) - 6px), var(--dy)); }
+  100% { transform: translate(var(--dx), var(--dy)); }
 }
 .fighter.flash-white .sprite-wrap img { animation: flashWhite 0.3s ease; }
 @keyframes flashWhite {
@@ -193,26 +250,39 @@ html, body {
   flex: 0 0 650px; height: 100%;
   background: linear-gradient(180deg, #e9cf8f, #dcb765);
   border-radius: 18px;
-  padding: 24px 28px;
-  display: flex; flex-direction: column; justify-content: center; gap: 16px;
+  padding: 14px 24px;
+  /* everything in the box stacks top-to-bottom: message, then each command on its own row */
+  display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 10px;
   box-shadow: inset 0 0 0 3px rgba(80,60,10,0.25);
 }
 .message-text {
-  color: #2b2206; font-size: 24px; font-weight: 700; line-height: 1.4;
+  color: #2b2206; font-size: 31px; font-weight: 800; line-height: 1.25;
   white-space: pre-line;
 }
-.choice-row { display: flex; gap: 14px; flex-wrap: wrap; }
+.choice-row { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
 .choice-btn {
-  padding: 12px 22px; font-size: 19px; font-weight: 700;
+  min-width: 380px;
+  padding: 4px 22px; font-size: 20px; font-weight: 700; line-height: 1.3; /* Noto Sans Thai's default line box is tall */
   border-radius: 10px; border: 2px solid #2b2206; cursor: pointer;
   background: #2b2206; color: #f3e6c4;
   transition: transform 0.12s ease, background 0.15s ease;
 }
-.choice-btn:hover:not(:disabled) { background: #4a3b10; transform: translateY(-2px); }
-.choice-btn:active:not(:disabled) { transform: translateY(0); }
+.choice-btn:hover:not(:disabled) { background: #4a3b10; transform: translateX(4px); }
+.choice-btn:active:not(:disabled) { transform: translateX(0); }
 .choice-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .choice-btn.power-opt { background: #3a1540; border-color: #ffefc2; }
 .choice-btn.power-opt:hover:not(:disabled) { background: #5a2066; }
+
+/* auto-play: a one-shot command under the message; once pressed it disappears until the game ends */
+.auto-btn {
+  min-width: 380px;
+  padding: 4px 22px; font: inherit; font-size: 20px; font-weight: 700; line-height: 1.3;
+  border-radius: 10px; border: 2px solid #2b2206; cursor: pointer;
+  background: transparent; color: #2b2206;
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+.auto-btn:hover { background: rgba(43,34,6,0.12); transform: translateX(4px); }
+.auto-btn[hidden] { display: none; }
 
 .card-row {
   flex: 1; height: 100%;

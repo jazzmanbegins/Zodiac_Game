@@ -37,7 +37,8 @@
       <!-- Enemy panel -->
       <div class="panel enemy-panel">
         <div class="panel-row enemy-row">
-          <span class="char-name">Franky</span>
+          <span class="level-wrap">Lv. <span id="enemyLevel" class="level-value">1</span></span>
+          <span class="char-name" id="enemyName">Franky</span>
         </div>
         <div class="bar-row enemy-bar-row">
           <span class="bar-num" id="enemyHpNum">100/100</span>
@@ -59,23 +60,20 @@
         </div>
       </div>
 
-      <div class="fighter enemy-fighter" id="enemyFighter">
-        <div class="sprite-wrap">
-          <img id="enemySprite" src="Image/Franken/FRANKEN_IDLE-1.png" alt="Franky">
-        </div>
-      </div>
+      <!-- 6 Franky enemies are built here by game.js (buildEnemies), staggered front/back rows -->
+      <div id="enemyLayer"></div>
 
       <img class="fireball-fx" id="fireballFx" src="Image/Effect/Maeries/BALL FIRE/FIREBALL-1.png" alt="">
       <img class="lightning-fx" id="lightningFx" src="Image/Effect/Maeries/ELECTRIC/LIGHTNING-1.png" alt="">
       <div class="screen-flash" id="screenFlash"></div>
     </div>
 
-    <audio id="bgMusic" src="Image/Audio/Music/Midnight Pursuit.mp3" loop></audio>
 
     <div class="bottom-bar">
       <div class="message-box" id="messageBox">
         <div class="message-text" id="messageText">กำลังโหลด...</div>
         <div class="choice-row" id="choiceRow"></div>
+        <button class="auto-btn" id="autoBtn" hidden>▶ เล่นอัตโนมัติ</button>
       </div>
       <div class="card-row" id="cardRow"></div>
     </div>
