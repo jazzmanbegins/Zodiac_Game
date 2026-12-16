@@ -1289,9 +1289,9 @@ async function performPlayerAttack(card, move, target) {
     await flyFireball(target); // the fireball's flight *is* the travel/impact beat for this move
   } else if (isLightning) {
     await strikeLightning(target); // the bolt's strike *is* the impact beat for this move
-  } else {
-    await wait(120);
   }
+  // otherwise (normal hit / dash) the punch/kick/charge already landed on arrival - the defender
+  // reacts immediately on contact instead of waiting a beat after the swing connects
 
   target.hp = clamp(target.hp - damage, 0, target.maxHp);
   renderBars();
@@ -1541,7 +1541,7 @@ async function performEnemyAttack(attacker, enemyCard, playerDef, move = { type:
     damage = r.damage; defended = r.defended;
     setMessage(defended ? `Amnuay ป้องกันการโจมตีของ ${attacker.name} ได้!` : `${attacker.name} โจมตีโดน! Amnuay เสียพลัง ${damage}`);
   }
-  await wait(120);
+  // Amnuay reacts immediately on contact instead of waiting a beat after the charge/claw connects
 
   state.player.hp = clamp(state.player.hp - damage, 0, state.player.maxHp);
   renderBars();
