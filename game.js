@@ -483,6 +483,19 @@ dom.autoBtn.addEventListener('click', () => {
   scheduleAuto(250);
 });
 
+// ---------- backing out of a fight, back to "ต้องการจะทำอะไร?" ----------
+// only while still waiting on the player's own card pick, and only before auto-play has been
+// turned on for this fight - once a card is chosen or auto-play takes over, there is no going back
+const GO_BACK = Symbol('go-back');
+let cardPickBack = null; // resolves the card-pick race below with GO_BACK; null outside that window
+document.addEventListener('keydown', (e) => {
+  if ((e.key !== 'Escape' && e.key !== 'Backspace') || !cardPickBack || autoPlay) return;
+  e.preventDefault();
+  const back = cardPickBack;
+  cardPickBack = null;
+  back();
+});
+
 // auto-play's card choice (no randomness):
 // 1. Normally the card with the highest attack + defence (ties: higher attack, then higher defence).
 // 2. If Amnuay can afford an ultimate and holds a card of his own zodiac, it prefers that card, to
@@ -1727,8 +1740,18 @@ async function battleLoop() {
     const handPicked = renderPlayerHand(hand);
     pendingAuto = autoPickCard;
     if (autoPlay) scheduleAuto(900);
-    const chosen = await handPicked;
+    const backRequested = new Promise((resolve) => { cardPickBack = () => resolve(GO_BACK); });
+    const picked = await Promise.race([handPicked, backRequested]);
+    cardPickBack = null;
     pendingAuto = null;
+    if (picked === GO_BACK) {
+      // undo committing to this fight - back to "ต้องการจะทำอะไร?" with the same squad
+      showAutoBtn(false);
+      dom.cardRow.innerHTML = '';
+      await showEncounter();
+      continue;
+    }
+    const chosen = picked;
 
     let move = { type: 'normal' };
     if (chosen.zodiac === PLAYER_ZODIAC) {

@@ -399,21 +399,22 @@ button { font-family: inherit; }
   white-space: pre-line;
 }
 .choice-row { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
-/* every button in the box shares the message text's own color/tone - no border, no fill, text
-   left-aligned like a bullet point instead of a boxed button. Hovering only swaps the cursor to
-   a hand (the default for a button); no color or motion change. */
+/* every button in the box shares the message text's own size/color/tone - no border, no fill, a
+   bullet point indented a little under the question instead of a boxed button. Hovering only
+   swaps the cursor to a hand (the default for a button); no color or motion change. */
 .choice-btn {
-  min-width: 380px; text-align: left;
-  padding: 4px 22px; font-size: 20px; font-weight: 700; line-height: 1.3; /* Noto Sans Thai's default line box is tall */
+  min-width: 380px; text-align: left; margin-left: 14px;
+  padding: 2px 22px 2px 0; font-size: 31px; font-weight: 800; line-height: 1.25;
   border: none; cursor: pointer;
   background: transparent; color: #2b2206;
 }
+.choice-btn::before { content: '•'; margin-right: 10px; }
 .choice-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
-/* auto-play: a one-shot command above the message; once pressed it disappears until the game ends */
+/* auto-play: a one-shot command under the message; once pressed it disappears until the game ends */
 .auto-btn {
   min-width: 380px; text-align: left;
-  padding: 4px 22px; font: inherit; font-size: 20px; font-weight: 700; line-height: 1.3;
+  padding: 2px 22px 2px 0; font: inherit; font-size: 31px; font-weight: 800; line-height: 1.25;
   border: none; cursor: pointer;
   background: transparent; color: #2b2206;
 }
