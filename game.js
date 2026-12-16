@@ -1069,7 +1069,7 @@ const FLOAT_KNOCKBACK_UP_FRAC = 0.15; // of its box height, upwards
 const FLOAT_KNOCKBACK_OUT_MS = 80;   // knocked away - fast
 const FLOAT_TILT_DELAY_MS = 30;      // the nose starts tipping up this long into the knockback
 const FLOAT_TILT_IN_MS = 130;        // and tips up slowly over this long
-const FLOAT_ATTACKED_HOLD_MS = 180;  // then holds on its ATTACKED pose this much longer before idle
+const FLOAT_ATTACKED_HOLD_MS = 260;  // then holds on its ATTACKED pose this much longer before idle
 const FLOAT_TILT_OUT_MS = 650;       // levels out again during the flight home
 const FLOAT_KNOCKBACK_BACK_MS = 1100; // flies home - much slower than the knock away
 function knockOut(el) {
