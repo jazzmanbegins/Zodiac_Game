@@ -647,6 +647,22 @@ async function advance(fighterEl, dx, dy, speed = RUN_SPEED) {
   const cur = currentOffset(fighterEl);
   await moveTo(fighterEl, dx, dy, moveMs(Math.hypot(dx - cur.dx, dy - cur.dy), speed));
 }
+// how long before a run-in actually lands to swap off its ATTACK (running) pose and onto the real
+// strike frame (PUNCH/KICK/CLAW) - keeps the windup pose from holding all the way to impact
+const STRIKE_SWITCH_LEAD_MS = 150;
+// same glide as advance(), but calls strikeFn a beat before arrival instead of only once the
+// fighter has fully landed on the target's spot
+async function advanceToStrike(fighterEl, dx, dy, speed, strikeFn) {
+  const cur = currentOffset(fighterEl);
+  const totalMs = moveMs(Math.hypot(dx - cur.dx, dy - cur.dy), speed);
+  const leadMs = Math.min(STRIKE_SWITCH_LEAD_MS, totalMs);
+  fighterEl.style.setProperty('--move-ms', `${totalMs}ms`);
+  fighterEl.style.setProperty('--dx', `${dx}px`);
+  fighterEl.style.setProperty('--dy', `${dy}px`);
+  await wait(totalMs - leadMs);
+  strikeFn();
+  await wait(leadMs);
+}
 
 // launches the wave-ultimate fireball from Amnuay's hand to Franky, fast, flickering between
 // its two fire frames, using the same real-pixel-edge measurement as the melee approach.
@@ -1222,6 +1238,8 @@ async function performPlayerAttack(card, move, target) {
     : computeNormalDamage(card.atk, state.player.level, move.enemyDef, state.enemy.level);
   const willDodge = !!normalRoll && normalRoll.defended && !ENEMY_KINDS[target.kind].hasGuardPose;
   let dodgeOutDone = Promise.resolve();
+  // picked up front so the run-in can swap to it before Amnuay actually arrives
+  const normalFrame = !isUltimate && Math.random() < 0.5 ? 'PUNCH' : 'KICK';
 
   if (!stationary) {
     const moverFrame = isDash ? move.power.key : 'ATTACK';
@@ -1241,7 +1259,13 @@ async function performPlayerAttack(card, move, target) {
         await dodgeOut(target.el);
       })();
     }
-    await advance(dom.playerFighter, dx, dy, moveSpeed);
+    if (isUltimate) {
+      await advance(dom.playerFighter, dx, dy, moveSpeed);
+    } else {
+      // swap off the ATTACK (running) pose onto the real punch/kick a beat before landing, instead
+      // of only once Amnuay has fully arrived
+      await advanceToStrike(dom.playerFighter, dx, dy, moveSpeed, () => setPlayerSprite(normalFrame));
+    }
   }
 
   let damage, defended, animName;
@@ -1253,8 +1277,6 @@ async function performPlayerAttack(card, move, target) {
     state.player.be = clamp(state.player.be - move.power.cost, 0, state.player.maxBe);
     setMessage(`Amnuay ใช้ท่าไม้ตาย "${move.power.label}" ใส่ ${target.name}! โจมตี ${damage} แรง`);
   } else {
-    const normalFrame = Math.random() < 0.5 ? 'PUNCH' : 'KICK';
-    setPlayerSprite(normalFrame);
     const r = normalRoll;
     damage = r.damage; defended = r.defended;
     // Eye Flyer has no dedicated guard/dodge frame - a miss just leaves it floating in its own idle
@@ -1501,10 +1523,13 @@ async function performEnemyAttack(attacker, enemyCard, playerDef, move = { type:
     attacker.img('IDLE-1'), P_IMG('IDLE-1'), ENEMY_BODY_OVERLAP
   );
   const enemyDy = computeApproachDy(attacker.el, dom.playerFighter);
-  await advance(attacker.el, enemyDx, enemyDy, moveSpeed);
-
-  // Franky swaps to its dedicated claw frame on impact; Eye Flyer only has the one frame, so it keeps it
-  if (kind.hasClaw) attacker.setSprite('CLAW');
+  // Franky swaps to its dedicated claw frame a beat before impact, instead of only once it has
+  // fully arrived; Eye Flyer only has the one frame, so it just keeps running in on it
+  if (kind.hasClaw) {
+    await advanceToStrike(attacker.el, enemyDx, enemyDy, moveSpeed, () => attacker.setSprite('CLAW'));
+  } else {
+    await advance(attacker.el, enemyDx, enemyDy, moveSpeed);
+  }
 
   let damage, defended;
   if (isFireAttack) {
