@@ -1063,30 +1063,36 @@ const FATAL_HOP_FALL_MS = 380; // apex to the ground on DEAD
 const FATAL_DEAD_SWAP_MS = 320;
 const FATAL_HOP_MS = FATAL_HOP_RISE_MS + FATAL_HOP_FALL_MS;
 const FATAL_HOP_APEX_AT = FATAL_HOP_RISE_MS / FATAL_HOP_MS; // where the fall starts
-// Franky's killing blow is much lighter than the player's: a short, gentle knock backward that
-// settles with a small rebound, closer to how Eye Flyer gets knocked around (see knockOut/
-// knockReturn) than to the player's own big violent hop - still no rotation (see above: every
-// tilt variant tried on Franky looked comical), just a softer slide with a bounce at the end
-const FRANKY_FATAL_BACK_PX = 90;    // gentle distance backwards
-const FRANKY_FATAL_BOUNCE_PX = 18;  // small rebound forward once it "lands" - the gentle bounce
-const FRANKY_FATAL_BOUNCE_MS = 200; // how long the rebound settle takes, on top of the hop itself
+// Franky's killing blow travels the same distance as the player's hop, but instead of sliding
+// straight to a dead stop it bounces there: two rebounds, each smaller than the last, settling
+// just short of the full distance - still no rotation (see above: every tilt variant tried on
+// Franky looked comical), just the horizontal slide with a damped bounce tacked onto the end
+const FRANKY_FATAL_BOUNCES = [50, 16]; // each rebound's forward overshoot, decreasing
+const FRANKY_FATAL_BOUNCE_MS = [180, 150]; // how long each rebound stage takes
 async function fatalSlide(el, sprite) {
   const isPlayer = el === dom.playerFighter;
   const dir = isPlayer ? -1 : 1;
   const x0 = parseFloat(el.style.translate) || 0; // normally 0 - it starts from where it stands
-  const backPx = isPlayer ? FATAL_HOP_BACK_PX : FRANKY_FATAL_BACK_PX;
-  const x1 = Math.round(x0 + dir * backPx);
-  // Franky rebounds forward a little after landing instead of just stopping dead; the player's own
-  // hop is unchanged, so it has no separate rebound target
-  const x2 = isPlayer ? x1 : Math.round(x1 - dir * FRANKY_FATAL_BOUNCE_PX);
-  const totalMs = FATAL_HOP_MS + (isPlayer ? 0 : FRANKY_FATAL_BOUNCE_MS);
+  const x1 = Math.round(x0 + dir * FATAL_HOP_BACK_PX);
+  // Franky rebounds forward twice, each bounce smaller than the last, after landing instead of
+  // just stopping dead; the player's own hop is unchanged, so it has no bounce stage at all
+  const bounces = isPlayer ? [] : FRANKY_FATAL_BOUNCES;
+  const bounceMs = isPlayer ? [] : FRANKY_FATAL_BOUNCE_MS;
+  const totalMs = FATAL_HOP_MS + bounceMs.reduce((a, b) => a + b, 0);
   const landAt = FATAL_HOP_MS / totalMs;
   const timing = { duration: totalMs, fill: 'forwards' };
-  const push = el.animate([
+  let elapsedMs = FATAL_HOP_MS;
+  let xFinal = x1;
+  const pushKeyframes = [
     { translate: `${x0}px 0px`, easing: 'cubic-bezier(.25,.6,.4,1)' },
     { translate: `${x1}px 0px`, offset: landAt, easing: 'ease-out' },
-    { translate: `${x2}px 0px` },
-  ], timing);
+  ];
+  bounces.forEach((overshoot, i) => {
+    elapsedMs += bounceMs[i];
+    xFinal = Math.round(x1 - dir * overshoot);
+    pushKeyframes.push({ translate: `${xFinal}px 0px`, offset: elapsedMs / totalMs, easing: 'ease-in-out' });
+  });
+  const push = el.animate(pushKeyframes, timing);
   const lift = el.animate([
     { translate: '0px 0px', easing: 'cubic-bezier(.2,.8,.4,1)' },
     // the drop accelerates like gravity (ease-in quad) - an ease-in-out hung at the top and looked floaty
@@ -1099,7 +1105,7 @@ async function fatalSlide(el, sprite) {
   await push.finished;
   // hand the final spot back to the inline style (no transition), then drop the finished animations
   el.style.setProperty('--kb-ms', '0ms');
-  el.style.translate = `${x2}px 0px`;
+  el.style.translate = `${xFinal}px 0px`;
   [push, lift].forEach((a) => a.cancel());
 }
 async function knockReturn(el) {
