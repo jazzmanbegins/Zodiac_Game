@@ -1063,49 +1063,51 @@ const FATAL_HOP_FALL_MS = 380; // apex to the ground on DEAD
 const FATAL_DEAD_SWAP_MS = 320;
 const FATAL_HOP_MS = FATAL_HOP_RISE_MS + FATAL_HOP_FALL_MS;
 const FATAL_HOP_APEX_AT = FATAL_HOP_RISE_MS / FATAL_HOP_MS; // where the fall starts
-// Franky's killing blow travels the same distance as the player's hop, but instead of sliding
-// straight to a dead stop it bounces there: two rebounds, each smaller than the last, settling
-// just short of the full distance - still no rotation (see above: every tilt variant tried on
-// Franky looked comical), just the horizontal slide with a damped bounce tacked onto the end
-const FRANKY_FATAL_BOUNCES = [50, 16]; // each rebound's forward overshoot, decreasing
-const FRANKY_FATAL_BOUNCE_MS = [180, 150]; // how long each rebound stage takes
+// Franky's killing blow travels the same distance as the player's hop, but once it lands it
+// bounces back up off the ground once, like Eye Flyer's own fall (see fallDown's drop -> bounce ->
+// land) instead of sliding side to side - that read as a sway (ส่าย), not a bounce (กระเด็น).
+// Horizontal distance is untouched; only the vertical lift gets a second, smaller hop added after
+// the first landing. Still no rotation (see above: every tilt variant tried on Franky looked comical).
+const FRANKY_FATAL_BOUNCE_UP_PX = 14;   // how high the landing bounce rises - lower than the initial hop
+const FRANKY_FATAL_BOUNCE_MS = 220;     // how long the landing bounce takes, on top of the hop itself
+const FRANKY_FATAL_BOUNCE_APEX_AT = 0.45; // where in the bounce phase it's highest
 async function fatalSlide(el, sprite) {
   const isPlayer = el === dom.playerFighter;
   const dir = isPlayer ? -1 : 1;
   const x0 = parseFloat(el.style.translate) || 0; // normally 0 - it starts from where it stands
   const x1 = Math.round(x0 + dir * FATAL_HOP_BACK_PX);
-  // Franky rebounds forward twice, each bounce smaller than the last, after landing instead of
-  // just stopping dead; the player's own hop is unchanged, so it has no bounce stage at all
-  const bounces = isPlayer ? [] : FRANKY_FATAL_BOUNCES;
-  const bounceMs = isPlayer ? [] : FRANKY_FATAL_BOUNCE_MS;
-  const totalMs = FATAL_HOP_MS + bounceMs.reduce((a, b) => a + b, 0);
+  // Franky gets a landing bounce after the hop; the player's own hop is unchanged, so it has none
+  const bounceMs = isPlayer ? 0 : FRANKY_FATAL_BOUNCE_MS;
+  const totalMs = FATAL_HOP_MS + bounceMs;
   const landAt = FATAL_HOP_MS / totalMs;
   const timing = { duration: totalMs, fill: 'forwards' };
-  let elapsedMs = FATAL_HOP_MS;
-  let xFinal = x1;
-  const pushKeyframes = [
+  const push = el.animate([
     { translate: `${x0}px 0px`, easing: 'cubic-bezier(.25,.6,.4,1)' },
-    { translate: `${x1}px 0px`, offset: landAt, easing: 'ease-out' },
-  ];
-  bounces.forEach((overshoot, i) => {
-    elapsedMs += bounceMs[i];
-    xFinal = Math.round(x1 - dir * overshoot);
-    pushKeyframes.push({ translate: `${xFinal}px 0px`, offset: elapsedMs / totalMs, easing: 'ease-in-out' });
-  });
-  const push = el.animate(pushKeyframes, timing);
-  const lift = el.animate([
+    { translate: `${x1}px 0px`, offset: landAt },
+    { translate: `${x1}px 0px` },
+  ], timing);
+  const liftKeyframes = [
     { translate: '0px 0px', easing: 'cubic-bezier(.2,.8,.4,1)' },
     // the drop accelerates like gravity (ease-in quad) - an ease-in-out hung at the top and looked floaty
     { translate: `0px ${-FATAL_HOP_UP_PX}px`, offset: FATAL_HOP_APEX_AT * landAt, easing: 'cubic-bezier(.55,.085,.68,.53)' },
-    { translate: '0px 0px', offset: landAt },
-  ], { duration: totalMs, fill: 'forwards', composite: 'add' });
+    { translate: '0px 0px', offset: landAt, easing: isPlayer ? undefined : 'ease-out' },
+  ];
+  if (!isPlayer) {
+    // bounces up off the ground once - rising decelerates (ease-out), falling back accelerates
+    // (ease-in), the same shape as Eye Flyer's own landing bounce
+    liftKeyframes.push(
+      { translate: `0px ${-FRANKY_FATAL_BOUNCE_UP_PX}px`, offset: landAt + (1 - landAt) * FRANKY_FATAL_BOUNCE_APEX_AT, easing: 'ease-in' },
+      { translate: '0px 0px' },
+    );
+  }
+  const lift = el.animate(liftKeyframes, { duration: totalMs, fill: 'forwards', composite: 'add' });
   // stays on its ATTACKED pose for a beat, then goes limp on its DEAD frame for the rest of the slide
   await wait(FATAL_DEAD_SWAP_MS);
   sprite('DEAD');
   await push.finished;
   // hand the final spot back to the inline style (no transition), then drop the finished animations
   el.style.setProperty('--kb-ms', '0ms');
-  el.style.translate = `${xFinal}px 0px`;
+  el.style.translate = `${x1}px 0px`;
   [push, lift].forEach((a) => a.cancel());
 }
 async function knockReturn(el) {
