@@ -1061,14 +1061,13 @@ const FATAL_HOP_FALL_MS = 380; // apex to the ground on DEAD
 // when the ATTACKED pose gives way to DEAD, counted from the hit - kept separate from the apex so
 // the hurt pose stays readable before it drops
 const FATAL_DEAD_SWAP_MS = 320;
-const FATAL_HOP_MS = FATAL_HOP_RISE_MS + FATAL_HOP_FALL_MS;
-const FATAL_HOP_APEX_AT = FATAL_HOP_RISE_MS / FATAL_HOP_MS; // where the fall starts
 // Franky's killing blow travels the same distance as the player's hop, but once it lands it
 // bounces back up off the ground once while still sliding backward, like Eye Flyer's own fall
 // (see fallDown: "already sliding backwards during the ATTACKED hold; one ease-out push covers
 // the hold and the fall") instead of sliding side to side - that read as a sway (ส่าย), not a
 // bounce (กระเด็น). Still no rotation (see above: every tilt variant tried on Franky looked comical).
 const FRANKY_FATAL_HOP_UP_PX = 70;      // apex of the initial throw-up - higher than the landing bounce
+const FRANKY_FATAL_HOP_RISE_MS = 100;   // faster than the player's own rise - a quicker first float
 const FRANKY_FATAL_BOUNCE_UP_PX = 50;   // how high the landing bounce rises
 const FRANKY_FATAL_BOUNCE_MS = 220;     // how long the landing bounce takes, on top of the hop itself
 const FRANKY_FATAL_BOUNCE_APEX_AT = 0.45; // where in the bounce phase it's highest
@@ -1078,11 +1077,16 @@ async function fatalSlide(el, sprite) {
   const dir = isPlayer ? -1 : 1;
   const x0 = parseFloat(el.style.translate) || 0; // normally 0 - it starts from where it stands
   const x1 = Math.round(x0 + dir * FATAL_HOP_BACK_PX);
+  // Franky rises to its apex quicker than the player does - a snappier first float - then falls
+  // at the same rate as the player's own hop
+  const hopRiseMs = isPlayer ? FATAL_HOP_RISE_MS : FRANKY_FATAL_HOP_RISE_MS;
+  const hopMs = hopRiseMs + FATAL_HOP_FALL_MS;
+  const hopApexAt = hopRiseMs / hopMs;
   // Franky keeps sliding back, further still, all through its landing bounce; the player's own
   // hop is unchanged, so it has no bounce stage at all
   const bounceMs = isPlayer ? 0 : FRANKY_FATAL_BOUNCE_MS;
-  const totalMs = FATAL_HOP_MS + bounceMs;
-  const landAt = FATAL_HOP_MS / totalMs;
+  const totalMs = hopMs + bounceMs;
+  const landAt = hopMs / totalMs;
   const x2 = isPlayer ? x1 : Math.round(x1 + dir * FRANKY_FATAL_RETREAT_PX);
   const timing = { duration: totalMs, fill: 'forwards' };
   const push = el.animate([
@@ -1095,7 +1099,7 @@ async function fatalSlide(el, sprite) {
   const liftKeyframes = [
     { translate: '0px 0px', easing: 'cubic-bezier(.2,.8,.4,1)' },
     // the drop accelerates like gravity (ease-in quad) - an ease-in-out hung at the top and looked floaty
-    { translate: `0px ${-hopUpPx}px`, offset: FATAL_HOP_APEX_AT * landAt, easing: 'cubic-bezier(.55,.085,.68,.53)' },
+    { translate: `0px ${-hopUpPx}px`, offset: hopApexAt * landAt, easing: 'cubic-bezier(.55,.085,.68,.53)' },
     { translate: '0px 0px', offset: landAt, easing: isPlayer ? undefined : 'ease-out' },
   ];
   if (!isPlayer) {
