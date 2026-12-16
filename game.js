@@ -1148,6 +1148,8 @@ async function fallDown(el, sprite) {
   await wait(FALL_MS);
   clearInterval(flicker);
   spinSprite(el, 0, 0, 'linear'); // 360deg looks the same as 0 - reset it instantly for the DEAD frame
+  // it's a machine: it blows up as it crashes down, just in front of its own wreck
+  bombOnFighter(el, (Number(el.style.zIndex) || Z_BACK_ROW) + 1);
 }
 
 // Eye Flyer's stand-in for a guard/dodge pose: since it has no dedicated frame, a miss instead has
