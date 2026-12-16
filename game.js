@@ -1725,6 +1725,21 @@ async function resolveRound(playerCard, move, target) {
   return { playerDown: false, downed };
 }
 
+// ---------- "เลือกวิธีต่อสู้!" gate: the dealt hand stays face-down until a method is chosen ----------
+function waitForCombatMethod() {
+  return new Promise((resolve) => {
+    const pick = (result) => { backHandler = null; clearChoices(); resolve(result); };
+    setMessage('เลือกวิธีต่อสู้!');
+    showChoices([
+      { label: 'เลือกไพ่เพื่อโจมตี', onClick: () => pick('card') },
+      { label: 'เล่นอัตโนมัติ', onClick: () => pick('auto') },
+      { label: 'ย้อนกลับ', onClick: () => pick('back') },
+    ]);
+    // a clickable stand-in for the Esc/Backspace shortcut, in case the player doesn't know it
+    backHandler = () => pick('back');
+  });
+}
+
 // ---------- main game loop ----------
 async function showEncounter() {
   dom.encounterBanner.textContent = `พบศัตรู ${enemyCount} ตัว!`;
@@ -1738,10 +1753,17 @@ async function showEncounter() {
 async function battleLoop() {
   while (true) {
     clearRevealSlots();
-    setMessage('เลือกไพ่เพื่อโจมตี!');
+    showAutoBtn(false);
     const hand = generateHand(6);
+    renderFacedownDeck(hand.length); // cards wait face-down until a method is chosen below
 
-    showAutoBtn(true);
+    if (!autoPlay) {
+      const method = await waitForCombatMethod();
+      if (method === 'back') { await showEncounter(); continue; }
+      if (method === 'auto') autoPlay = true;
+    }
+
+    setMessage('เลือกไพ่เพื่อโจมตี!');
     const handPicked = renderPlayerHand(hand);
     pendingAuto = autoPickCard;
     if (autoPlay) scheduleAuto(900);
@@ -1750,10 +1772,8 @@ async function battleLoop() {
     backHandler = null;
     pendingAuto = null;
     if (picked === GO_BACK) {
-      // undo committing to this fight - back to "ต้องการจะทำอะไร?" with the same squad
-      showAutoBtn(false);
+      // un-confirm the method choice - back to "เลือกวิธีต่อสู้!" with the same hand's squad
       dom.cardRow.innerHTML = '';
-      await showEncounter();
       continue;
     }
     const chosen = picked;
