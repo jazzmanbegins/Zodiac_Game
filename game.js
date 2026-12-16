@@ -1116,6 +1116,8 @@ const FALL_GROUND_TOP = 0.17;    // ground level for the img's `top` - same 17% 
 async function fallDown(el, sprite) {
   el.classList.add('flash-white', 'hit-shake');
   shakeScreen();
+  // the killing blow blows it up right where it hangs in the air (and again when it crashes, below)
+  bombOnFighter(el, (Number(el.style.zIndex) || Z_BACK_ROW) + 1);
   // its dedicated death frames replace ATTACKED here, flickering through the hold and the whole fall;
   // the caller (killEnemy) swaps to DEAD once it has landed
   let deathFrame = 0;
@@ -1148,7 +1150,7 @@ async function fallDown(el, sprite) {
   await wait(FALL_MS);
   clearInterval(flicker);
   spinSprite(el, 0, 0, 'linear'); // 360deg looks the same as 0 - reset it instantly for the DEAD frame
-  // it's a machine: it blows up as it crashes down, just in front of its own wreck
+  // it's a machine: it blows up again as it crashes down, just in front of its own wreck
   bombOnFighter(el, (Number(el.style.zIndex) || Z_BACK_ROW) + 1);
 }
 
