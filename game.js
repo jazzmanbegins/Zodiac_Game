@@ -20,7 +20,7 @@ const NUMBER_WORDS = ['ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EI
 const PLAYER_ZODIAC = 'SAGITTARIUS';
 
 const P_IMG = (f) => `Image/Maries/${f}.png`;
-const E_IMG = (f) => `Image/Franken/FRANKEN_${f}.png`;
+const E_IMG = (f) => `Image/Enemies/Franky/FRANKEN_${f}.png`;
 // frames are .png unless the name already carries its own extension (the .webp death frames)
 const EF_IMG = (f) => `Image/Enemies/Eye Flyer/${f}${/\.\w+$/.test(f) ? '' : '.png'}`;
 // Eye Flyer's killing-blow animation: flickers between these two from the hit until it lands
