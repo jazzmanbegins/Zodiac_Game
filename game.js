@@ -1066,9 +1066,10 @@ const FATAL_HOP_APEX_AT = FATAL_HOP_RISE_MS / FATAL_HOP_MS; // where the fall st
 // Franky's killing blow travels the same distance as the player's hop, but once it lands it
 // bounces back up off the ground once, like Eye Flyer's own fall (see fallDown's drop -> bounce ->
 // land) instead of sliding side to side - that read as a sway (ส่าย), not a bounce (กระเด็น).
-// Horizontal distance is untouched; only the vertical lift gets a second, smaller hop added after
-// the first landing. Still no rotation (see above: every tilt variant tried on Franky looked comical).
-const FRANKY_FATAL_BOUNCE_UP_PX = 14;   // how high the landing bounce rises - lower than the initial hop
+// Horizontal distance is untouched; only the vertical lift gets a second hop added after the
+// first landing, higher than the initial throw-up. Still no rotation (see above: every tilt
+// variant tried on Franky looked comical).
+const FRANKY_FATAL_BOUNCE_UP_PX = 35;   // how high the landing bounce rises
 const FRANKY_FATAL_BOUNCE_MS = 220;     // how long the landing bounce takes, on top of the hop itself
 const FRANKY_FATAL_BOUNCE_APEX_AT = 0.45; // where in the bounce phase it's highest
 async function fatalSlide(el, sprite) {
