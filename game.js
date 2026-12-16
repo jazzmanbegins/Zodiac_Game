@@ -1072,11 +1072,20 @@ const FRANKY_FATAL_BOUNCE_UP_PX = 50;   // how high the landing bounce rises
 const FRANKY_FATAL_BOUNCE_MS = 220;     // how long the landing bounce takes, on top of the hop itself
 const FRANKY_FATAL_BOUNCE_APEX_AT = 0.45; // where in the bounce phase it's highest
 const FRANKY_FATAL_RETREAT_PX = 60;     // extra distance slid back over the bounce (315 + 60 = 375)
+// a Franky standing close to the right screen edge (the front-row slots nearest it) must not slide
+// its knockback/bounce/retreat past that edge - hold it back, same as hitting a wall
+const GAME_WIDTH = 1920; // design canvas width (#gameRoot) - see fitGameRoot
+const FRANKY_EDGE_MARGIN_PX = 20; // a little daylight left between Franky and the very edge
 async function fatalSlide(el, sprite) {
   const isPlayer = el === dom.playerFighter;
   const dir = isPlayer ? -1 : 1;
   const x0 = parseFloat(el.style.translate) || 0; // normally 0 - it starts from where it stands
-  const x1 = Math.round(x0 + dir * FATAL_HOP_BACK_PX);
+  // how far right this Franky can still slide before its box (DEAD frames aren't in SPRITE_BOUNDS,
+  // so this assumes the full box is visible - the safe, conservative edge) touches the screen edge;
+  // the player's own hop is never clamped, so it keeps its full distance
+  const edgeRoom = isPlayer ? FATAL_HOP_BACK_PX
+    : Math.max(0, GAME_WIDTH - FRANKY_EDGE_MARGIN_PX - (parseFloat(el.style.left) || 0) - ENEMY_SIZE);
+  const x1 = Math.round(x0 + dir * Math.min(FATAL_HOP_BACK_PX, edgeRoom));
   // Franky rises to its apex quicker than the player does - a snappier first float - then falls
   // at the same rate as the player's own hop
   const hopRiseMs = isPlayer ? FATAL_HOP_RISE_MS : FRANKY_FATAL_HOP_RISE_MS;
@@ -1087,7 +1096,7 @@ async function fatalSlide(el, sprite) {
   const bounceMs = isPlayer ? 0 : FRANKY_FATAL_BOUNCE_MS;
   const totalMs = hopMs + bounceMs;
   const landAt = hopMs / totalMs;
-  const x2 = isPlayer ? x1 : Math.round(x1 + dir * FRANKY_FATAL_RETREAT_PX);
+  const x2 = isPlayer ? x1 : Math.round(x0 + dir * Math.min(FATAL_HOP_BACK_PX + FRANKY_FATAL_RETREAT_PX, edgeRoom));
   const timing = { duration: totalMs, fill: 'forwards' };
   const push = el.animate([
     { translate: `${x0}px 0px`, easing: 'cubic-bezier(.25,.6,.4,1)' },
