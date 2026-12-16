@@ -1072,19 +1072,24 @@ const FRANKY_FATAL_BOUNCE_UP_PX = 50;   // how high the landing bounce rises
 const FRANKY_FATAL_BOUNCE_MS = 220;     // how long the landing bounce takes, on top of the hop itself
 const FRANKY_FATAL_BOUNCE_APEX_AT = 0.45; // where in the bounce phase it's highest
 const FRANKY_FATAL_RETREAT_PX = 60;     // extra distance slid back over the bounce (315 + 60 = 375)
-// a Franky standing close to the right screen edge (the front-row slots nearest it) must not slide
-// its knockback/bounce/retreat past that edge - hold it back, same as hitting a wall
+// any enemy standing close to the right screen edge (the front-row slots nearest it) must not slide
+// its death knockback past that edge - hold it back, same as hitting a wall. Used by both Franky's
+// fatalSlide and Eye Flyer's fallDown below.
 const GAME_WIDTH = 1920; // design canvas width (#gameRoot) - see fitGameRoot
-const FRANKY_EDGE_MARGIN_PX = 20; // a little daylight left between Franky and the very edge
+const EDGE_MARGIN_PX = 20; // a little daylight left between the corpse and the very edge
+// how far right this enemy can still slide before its box (death frames aren't in SPRITE_BOUNDS, so
+// this assumes the full box is visible - the safe, conservative edge) touches the screen edge
+function rightEdgeRoom(el) {
+  const left = parseFloat(el.style.left) || 0;
+  const width = parseFloat(el.style.width) || 0;
+  return Math.max(0, GAME_WIDTH - EDGE_MARGIN_PX - left - width);
+}
 async function fatalSlide(el, sprite) {
   const isPlayer = el === dom.playerFighter;
   const dir = isPlayer ? -1 : 1;
   const x0 = parseFloat(el.style.translate) || 0; // normally 0 - it starts from where it stands
-  // how far right this Franky can still slide before its box (DEAD frames aren't in SPRITE_BOUNDS,
-  // so this assumes the full box is visible - the safe, conservative edge) touches the screen edge;
   // the player's own hop is never clamped, so it keeps its full distance
-  const edgeRoom = isPlayer ? FATAL_HOP_BACK_PX
-    : Math.max(0, GAME_WIDTH - FRANKY_EDGE_MARGIN_PX - (parseFloat(el.style.left) || 0) - ENEMY_SIZE);
+  const edgeRoom = isPlayer ? FATAL_HOP_BACK_PX : rightEdgeRoom(el);
   const x1 = Math.round(x0 + dir * Math.min(FATAL_HOP_BACK_PX, edgeRoom));
   // Franky rises to its apex quicker than the player does - a snappier first float - then falls
   // at the same rate as the player's own hop
@@ -1187,7 +1192,9 @@ async function fallDown(el, sprite) {
   // already sliding backwards during the ATTACKED hold; one ease-out push covers the hold and the fall
   el.style.setProperty('--kb-ms', `${Math.round(FALL_KNOCKBACK_FRAC / FALL_PUSH_SPEED)}ms`);
   el.style.setProperty('--kb-ease', 'ease-out');
-  el.style.translate = `${Math.round(el.offsetWidth * FALL_KNOCKBACK_FRAC)}px 0px`; // the corpse stays where it lands
+  // the corpse stays where it lands, but not past the right screen edge (see rightEdgeRoom)
+  const knockback = Math.min(el.offsetWidth * FALL_KNOCKBACK_FRAC, rightEdgeRoom(el));
+  el.style.translate = `${Math.round(knockback)}px 0px`;
   spinSprite(el, FALL_NOSE_UP_DEG, FALL_HOLD_MS, 'ease-out'); // nose tips up during the hold
   await wait(FALL_HOLD_MS);
   el.classList.remove('hit-shake', 'flash-white');
