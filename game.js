@@ -37,7 +37,7 @@ const ENEMY_SIZE = 384; // px, square sprite box - same size as the player; Fran
 // own SAGITTARIUS card unlocks POWER_MOVES; a kind with no zodiac (Franky) never rolls one.
 // TESTING ONLY: every enemy kind that has ultimates (Eye Flyer) uses one on EVERY turn, whatever card
 // it reveals. Set back to false before shipping.
-const DEBUG_ENEMY_ALWAYS_ULTIMATE = false;
+const DEBUG_ENEMY_ALWAYS_ULTIMATE = true;
 const ENEMY_KINDS = {
   franky: {
     img: E_IMG,
@@ -790,12 +790,14 @@ async function flyFireball(target) {
 }
 
 // quick white strobe over the whole scene, like a lightning flash lighting up the sky
+const FLASH_STEPS = [0.9, 0, 0.55, 0, 0.75, 0];
+const FLASH_STEP_MS = 45;
+const FLASH_PATTERN_MS = FLASH_STEPS.length * FLASH_STEP_MS; // ~0.27s
 async function flashScreen() {
   const fl = dom.screenFlash;
-  const pattern = [0.9, 0, 0.55, 0, 0.75, 0];
-  for (const op of pattern) {
+  for (const op of FLASH_STEPS) {
     fl.style.opacity = String(op);
-    await wait(45);
+    await wait(FLASH_STEP_MS);
   }
 }
 
@@ -826,8 +828,10 @@ async function strikeLightning(targets) {
   });
 
   flashScreen(); // runs concurrently with the bolts themselves
-  // every bolt blows up on its target as it strikes (one for lightning, one per Franky for the storm)
-  targets.forEach((t) => bombOnFighter(t.el, t.slot.z + 1));
+  // every bolt blows up on its target (one for lightning, one per Franky for the storm) - started
+  // once the white strobe is over (it sits over everything and would hide the blast), and drawn
+  // over its own bolt
+  setTimeout(() => targets.forEach((t) => bombOnFighter(t.el, t.slot.z + 2)), FLASH_PATTERN_MS);
 
   let frame = 0;
   bolts.forEach((lf) => { lf.style.opacity = '1'; });
