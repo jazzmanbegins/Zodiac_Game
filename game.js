@@ -622,7 +622,7 @@ function computeApproachDy(moverEl, targetEl) {
 // proportionally longer instead of the move visibly rushing - near and far look equally fast
 const RUN_SPEED = 1.6;       // normal run-in (player ATTACK, Franky)
 const DASH_SPEED = 3.5;      // player's dash ultimate
-const EYEFLYER_SPEED = DASH_SPEED * 0.8; // Eye Flyer's crash-in (a fast flying drone), 20% under the dash
+const EYEFLYER_SPEED = RUN_SPEED * 1.25; // Eye Flyer's crash-in (a fast flying drone) - quicker than a run, but not dash-fast
 const FIREBALL_SPEED = 3;    // player's wave-ultimate fireball
 const MIN_MOVE_MS = 60;      // floor only so a near-zero move still gets a frame or two
 
