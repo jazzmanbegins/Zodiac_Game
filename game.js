@@ -1243,7 +1243,6 @@ async function performPlayerAttack(card, move, target) {
   let damage, defended, animName;
   if (isUltimate) {
     setPlayerSprite(move.power.key);
-    if (isDash) bombOnFighter(target.el, target.slot.z + 1); // the charge slams in: blast on impact
     damage = computeUltimateDamage(card.atk, state.player.level, state.enemy.level, move.power.mult);
     defended = false;
     animName = 'ATTACKED';
@@ -1505,8 +1504,6 @@ async function performEnemyAttack(attacker, enemyCard, playerDef, move = { type:
 
   let damage, defended;
   if (isFireAttack) {
-    // the fiery crash blows up on Amnuay, over both of them (the attacker is drawn over him by now)
-    bombOnFighter(dom.playerFighter, Math.max(PLAYER_HOME_Z, Number(attacker.el.style.zIndex) || 0) + 1);
     damage = computeUltimateDamage(enemyCard.atk, state.enemy.level, state.player.level, EYEFLYER_FIRE_MULT);
     defended = false;
     setMessage(`${attacker.name} ใช้ท่าไม้ตาย "พุ่งชนเพลิง"! โจมตีโดน Amnuay เสียพลัง ${damage}`);
