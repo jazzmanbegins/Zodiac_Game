@@ -1055,7 +1055,7 @@ function knockOut(el) {
 // one smooth ease-out push the whole way, while y rises fast and drops with gravity-like
 // acceleration. No rotation: every tilt variant tried looked comical.
 const FATAL_HOP_BACK_PX = 315; // player's own killing-blow hop: distance backwards over the whole hop
-const FATAL_HOP_UP_PX = 10;    // apex height - just a slight lift
+const FATAL_HOP_UP_PX = 10;    // player's own apex height - just a slight lift
 const FATAL_HOP_RISE_MS = 140; // up to the apex
 const FATAL_HOP_FALL_MS = 380; // apex to the ground on DEAD
 // when the ATTACKED pose gives way to DEAD, counted from the hit - kept separate from the apex so
@@ -1068,6 +1068,7 @@ const FATAL_HOP_APEX_AT = FATAL_HOP_RISE_MS / FATAL_HOP_MS; // where the fall st
 // (see fallDown: "already sliding backwards during the ATTACKED hold; one ease-out push covers
 // the hold and the fall") instead of sliding side to side - that read as a sway (ส่าย), not a
 // bounce (กระเด็น). Still no rotation (see above: every tilt variant tried on Franky looked comical).
+const FRANKY_FATAL_HOP_UP_PX = 70;      // apex of the initial throw-up - higher than the landing bounce
 const FRANKY_FATAL_BOUNCE_UP_PX = 50;   // how high the landing bounce rises
 const FRANKY_FATAL_BOUNCE_MS = 220;     // how long the landing bounce takes, on top of the hop itself
 const FRANKY_FATAL_BOUNCE_APEX_AT = 0.45; // where in the bounce phase it's highest
@@ -1090,10 +1091,11 @@ async function fatalSlide(el, sprite) {
     // keeps sliding back the whole time it's bouncing, instead of holding still until it's done
     { translate: `${x2}px 0px` },
   ], timing);
+  const hopUpPx = isPlayer ? FATAL_HOP_UP_PX : FRANKY_FATAL_HOP_UP_PX;
   const liftKeyframes = [
     { translate: '0px 0px', easing: 'cubic-bezier(.2,.8,.4,1)' },
     // the drop accelerates like gravity (ease-in quad) - an ease-in-out hung at the top and looked floaty
-    { translate: `0px ${-FATAL_HOP_UP_PX}px`, offset: FATAL_HOP_APEX_AT * landAt, easing: 'cubic-bezier(.55,.085,.68,.53)' },
+    { translate: `0px ${-hopUpPx}px`, offset: FATAL_HOP_APEX_AT * landAt, easing: 'cubic-bezier(.55,.085,.68,.53)' },
     { translate: '0px 0px', offset: landAt, easing: isPlayer ? undefined : 'ease-out' },
   ];
   if (!isPlayer) {
