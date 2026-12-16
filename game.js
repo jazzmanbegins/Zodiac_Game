@@ -1034,11 +1034,12 @@ async function playHitReaction(el, sprite, anim, holdMs = 350, fatal = false) {
   }
   if (hit && el.classList.contains('floating')) {
     // Eye Flyer, in three beats: knocked back, and 0.1s into that it starts slowly tipping its nose
-    // up; then it levels out while flying home - slower than it was knocked away
+    // up; then it holds there on its ATTACKED pose for a beat so the hit reads clearly, then it
+    // levels out while flying home - slower than it was knocked away
     await wait(FLOAT_TILT_DELAY_MS);
     const deg = FLOAT_KNOCK_TILT_MIN + Math.random() * (FLOAT_KNOCK_TILT_MAX - FLOAT_KNOCK_TILT_MIN);
     spinSprite(el, deg, FLOAT_TILT_IN_MS, 'ease-in-out');
-    await wait(FLOAT_TILT_IN_MS);
+    await wait(FLOAT_TILT_IN_MS + FLOAT_ATTACKED_HOLD_MS);
     el.classList.remove('hit-shake', 'flash-white');
     // recovered: flies home on its normal idle (flickering its 2 idle frames at its own idle pace)
     let idleFrame = 1;
@@ -1068,6 +1069,7 @@ const FLOAT_KNOCKBACK_UP_FRAC = 0.15; // of its box height, upwards
 const FLOAT_KNOCKBACK_OUT_MS = 80;   // knocked away - fast
 const FLOAT_TILT_DELAY_MS = 30;      // the nose starts tipping up this long into the knockback
 const FLOAT_TILT_IN_MS = 130;        // and tips up slowly over this long
+const FLOAT_ATTACKED_HOLD_MS = 180;  // then holds on its ATTACKED pose this much longer before idle
 const FLOAT_TILT_OUT_MS = 650;       // levels out again during the flight home
 const FLOAT_KNOCKBACK_BACK_MS = 1100; // flies home - much slower than the knock away
 function knockOut(el) {
