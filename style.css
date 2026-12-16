@@ -412,6 +412,14 @@ button { font-family: inherit; }
 .choice-btn::before { content: '•'; margin-right: 10px; }
 .choice-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
+/* ultimate-move choices: two columns, scrolling once there are enough moves to need it, so a
+   longer POWER_MOVES list in the future doesn't grow the (fixed-height) message box taller */
+.choice-row.power-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 8px 20px;
+  max-height: 150px; overflow-y: auto; padding: 2px 6px 2px 0; /* clear of the scrollbar, and the box edge below it */
+}
+.choice-row.power-grid .choice-btn { min-width: 0; width: 100%; margin-left: 0; }
+
 /* auto-play: a one-shot command under the message; once pressed it disappears until the game ends.
    Bulleted the same way as the choices above it, and the same size as them. */
 .auto-btn {

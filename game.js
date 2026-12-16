@@ -447,14 +447,23 @@ function renderPlayerHand(hand) {
 
 function waitForUltimateChoice() {
   return new Promise((resolve) => {
-    const pick = (move) => { pendingAuto = null; clearChoices(); showAutoBtn(true); resolve(move); };
+    const pick = (move) => {
+      pendingAuto = null;
+      clearChoices();
+      dom.choiceRow.classList.remove('power-grid');
+      showAutoBtn(true);
+      resolve(move);
+    };
     const opts = POWER_MOVES.map((move) => ({
       label: `${move.label} (${move.cost} BE)`,
       disabled: state.player.be < move.cost,
       onClick: () => pick(move),
     }));
     setMessage('ท่าไม้ตาย! เลือกท่าที่จะใช้');
-    showAutoBtn(false); // keep the box to message + 4 moves so the column fits
+    showAutoBtn(false); // keep the box to message + moves so the column fits
+    // two columns, scrolling once there are enough moves to need it - future-proofing against a
+    // longer POWER_MOVES list without growing the (fixed-height) message box taller
+    dom.choiceRow.classList.add('power-grid');
     showChoices(opts);
     // auto-play: a random ultimate among the ones Amnuay can afford
     pendingAuto = () => {
@@ -1755,10 +1764,10 @@ async function showEncounter() {
 }
 
 async function battleLoop() {
-  while (true) {
+  outer: while (true) {
     clearRevealSlots();
     showAutoBtn(false);
-    const hand = generateHand(6);
+    let hand = generateHand(6);
     renderFacedownDeck(hand.length); // cards wait face-down until a method is chosen below
 
     if (!autoPlay) {
@@ -1767,42 +1776,54 @@ async function battleLoop() {
       if (method === 'auto') autoPlay = true;
     }
 
-    setMessage('เลือกไพ่เพื่อโจมตี!');
-    const handPicked = renderPlayerHand(hand);
-    pendingAuto = autoPickCard;
-    if (autoPlay) {
-      scheduleAuto(900);
-    } else {
-      // a clickable stand-in for the Esc/Backspace shortcut, in case the player doesn't know it
-      showChoices([{ label: 'ย้อนกลับ', onClick: () => backHandler() }]);
-    }
-    const backRequested = new Promise((resolve) => { backHandler = () => resolve(GO_BACK); });
-    const picked = await Promise.race([handPicked, backRequested]);
-    clearChoices();
-    backHandler = null;
-    pendingAuto = null;
-    if (picked === GO_BACK) {
-      // un-confirm the method choice - back to "เลือกวิธีต่อสู้!" with the same hand's squad
-      dom.cardRow.innerHTML = '';
-      continue;
-    }
-    const chosen = picked;
-
-    let move = { type: 'normal' };
-    if (chosen.zodiac === PLAYER_ZODIAC) {
-      if (state.player.be < POWER_MOVES[0].cost) {
-        setMessage('ไพ่ตรงราศี SAGITTARIUS แต่ BE ไม่พอ! ใช้โจมตีปกติแทน');
-        await wait(1200);
+    // reveal-and-pick: backing out of card-pick itself returns to the gate above ("continue
+    // outer"), but backing out of target-select deals a fresh hand and comes straight back here
+    // instead - no need to ask "เลือกวิธีต่อสู้!" again when the player already answered it
+    let chosen, move, isStorm, target;
+    cardPick: while (true) {
+      setMessage('เลือกไพ่เพื่อโจมตี!');
+      const handPicked = renderPlayerHand(hand);
+      pendingAuto = autoPickCard;
+      if (autoPlay) {
+        scheduleAuto(900);
       } else {
-        const power = await waitForUltimateChoice();
-        move = { type: 'ultimate', power };
+        // a clickable stand-in for the Esc/Backspace shortcut, in case the player doesn't know it
+        showChoices([{ label: 'ย้อนกลับ', onClick: () => backHandler() }]);
       }
-    }
+      const backRequested = new Promise((resolve) => { backHandler = () => resolve(GO_BACK); });
+      const picked = await Promise.race([handPicked, backRequested]);
+      clearChoices();
+      backHandler = null;
+      pendingAuto = null;
+      if (picked === GO_BACK) {
+        // un-confirm the method choice - back to "เลือกวิธีต่อสู้!" with the same squad
+        dom.cardRow.innerHTML = '';
+        continue outer;
+      }
+      chosen = picked;
 
-    // the storm ultimate hits everyone, so there is no single target to pick
-    const isStorm = !!(move.power && move.power.aoe);
-    const target = isStorm ? null : await waitForTarget();
-    if (target === GO_BACK) continue; // un-confirm this card, back to picking one
+      move = { type: 'normal' };
+      if (chosen.zodiac === PLAYER_ZODIAC) {
+        if (state.player.be < POWER_MOVES[0].cost) {
+          setMessage('ไพ่ตรงราศี SAGITTARIUS แต่ BE ไม่พอ! ใช้โจมตีปกติแทน');
+          await wait(1200);
+        } else {
+          const power = await waitForUltimateChoice();
+          move = { type: 'ultimate', power };
+        }
+      }
+
+      // the storm ultimate hits everyone, so there is no single target to pick
+      isStorm = !!(move.power && move.power.aoe);
+      target = isStorm ? null : await waitForTarget();
+      if (target === GO_BACK) {
+        // un-confirm this card - a fresh hand, straight back to "เลือกไพ่เพื่อโจมตี!"
+        hand = generateHand(6);
+        renderFacedownDeck(hand.length);
+        continue cardPick;
+      }
+      break;
+    }
     if (target) currentTarget = target;
     renderBars();
 
