@@ -1064,34 +1064,30 @@ const FATAL_DEAD_SWAP_MS = 320;
 const FATAL_HOP_MS = FATAL_HOP_RISE_MS + FATAL_HOP_FALL_MS;
 const FATAL_HOP_APEX_AT = FATAL_HOP_RISE_MS / FATAL_HOP_MS; // where the fall starts
 // Franky's killing blow travels the same distance as the player's hop, but once it lands it
-// bounces back up off the ground once, like Eye Flyer's own fall (see fallDown's drop -> bounce ->
-// land) instead of sliding side to side - that read as a sway (ส่าย), not a bounce (กระเด็น).
-// Once the bounce lands it slides back a bit further still. Still no rotation (see above: every
-// tilt variant tried on Franky looked comical).
+// bounces back up off the ground once while still sliding backward, like Eye Flyer's own fall
+// (see fallDown: "already sliding backwards during the ATTACKED hold; one ease-out push covers
+// the hold and the fall") instead of sliding side to side - that read as a sway (ส่าย), not a
+// bounce (กระเด็น). Still no rotation (see above: every tilt variant tried on Franky looked comical).
 const FRANKY_FATAL_BOUNCE_UP_PX = 50;   // how high the landing bounce rises
 const FRANKY_FATAL_BOUNCE_MS = 220;     // how long the landing bounce takes, on top of the hop itself
 const FRANKY_FATAL_BOUNCE_APEX_AT = 0.45; // where in the bounce phase it's highest
-const FRANKY_FATAL_RETREAT_PX = 60;     // extra slide back once the bounce lands (315 + 60 = 375)
-const FRANKY_FATAL_RETREAT_MS = 180;    // how long that final slide takes
+const FRANKY_FATAL_RETREAT_PX = 60;     // extra distance slid back over the bounce (315 + 60 = 375)
 async function fatalSlide(el, sprite) {
   const isPlayer = el === dom.playerFighter;
   const dir = isPlayer ? -1 : 1;
   const x0 = parseFloat(el.style.translate) || 0; // normally 0 - it starts from where it stands
   const x1 = Math.round(x0 + dir * FATAL_HOP_BACK_PX);
-  // Franky gets a landing bounce then a further retreat; the player's own hop is unchanged, so it
-  // has neither stage
+  // Franky keeps sliding back, further still, all through its landing bounce; the player's own
+  // hop is unchanged, so it has no bounce stage at all
   const bounceMs = isPlayer ? 0 : FRANKY_FATAL_BOUNCE_MS;
-  const retreatMs = isPlayer ? 0 : FRANKY_FATAL_RETREAT_MS;
-  const totalMs = FATAL_HOP_MS + bounceMs + retreatMs;
+  const totalMs = FATAL_HOP_MS + bounceMs;
   const landAt = FATAL_HOP_MS / totalMs;
-  const bounceEndAt = (FATAL_HOP_MS + bounceMs) / totalMs;
   const x2 = isPlayer ? x1 : Math.round(x1 + dir * FRANKY_FATAL_RETREAT_PX);
   const timing = { duration: totalMs, fill: 'forwards' };
   const push = el.animate([
     { translate: `${x0}px 0px`, easing: 'cubic-bezier(.25,.6,.4,1)' },
-    { translate: `${x1}px 0px`, offset: landAt },
-    // holds at x1 through the bounce, then slides on to x2 right as it comes down off the bounce
-    { translate: `${x1}px 0px`, offset: bounceEndAt, easing: 'ease-out' },
+    { translate: `${x1}px 0px`, offset: landAt, easing: 'ease-out' },
+    // keeps sliding back the whole time it's bouncing, instead of holding still until it's done
     { translate: `${x2}px 0px` },
   ], timing);
   const liftKeyframes = [
@@ -1102,11 +1098,10 @@ async function fatalSlide(el, sprite) {
   ];
   if (!isPlayer) {
     // bounces up off the ground once - rising decelerates (ease-out), falling back accelerates
-    // (ease-in), the same shape as Eye Flyer's own landing bounce - the retreat slide above runs
-    // right alongside this fall, so it's moving again the instant it touches back down
+    // (ease-in), the same shape as Eye Flyer's own landing bounce
     liftKeyframes.push(
-      { translate: `0px ${-FRANKY_FATAL_BOUNCE_UP_PX}px`, offset: landAt + (bounceEndAt - landAt) * FRANKY_FATAL_BOUNCE_APEX_AT, easing: 'ease-in' },
-      { translate: '0px 0px', offset: bounceEndAt },
+      { translate: `0px ${-FRANKY_FATAL_BOUNCE_UP_PX}px`, offset: landAt + (1 - landAt) * FRANKY_FATAL_BOUNCE_APEX_AT, easing: 'ease-in' },
+      { translate: '0px 0px' },
     );
   }
   const lift = el.animate(liftKeyframes, { duration: totalMs, fill: 'forwards', composite: 'add' });
