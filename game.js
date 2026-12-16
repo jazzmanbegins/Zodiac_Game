@@ -552,6 +552,7 @@ function waitForTarget() {
     const stop = () => {
       pendingAuto = null;
       backHandler = null;
+      clearChoices();
       alive.forEach((x) => { x.el.classList.remove('targetable'); x.hitZone.onclick = null; });
     };
     const pick = (e) => { stop(); resolve(e); };
@@ -562,7 +563,10 @@ function waitForTarget() {
     // auto-play: a random living Franky
     pendingAuto = () => pick(alive[rand(0, alive.length - 1)]);
     if (autoPlay) scheduleAuto(600);
-    backHandler = () => { stop(); resolve(GO_BACK); };
+    const goBack = () => { stop(); resolve(GO_BACK); };
+    backHandler = goBack;
+    // a clickable stand-in for the Esc/Backspace shortcut, in case the player doesn't know it
+    if (!autoPlay) showChoices([{ label: 'เลือกไพ่ใบอื่น', onClick: goBack }]);
   });
 }
 
