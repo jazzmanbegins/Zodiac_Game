@@ -483,16 +483,17 @@ dom.autoBtn.addEventListener('click', () => {
   scheduleAuto(250);
 });
 
-// ---------- backing out of a fight, back to "ต้องการจะทำอะไร?" ----------
-// only while still waiting on the player's own card pick, and only before auto-play has been
-// turned on for this fight - once a card is chosen or auto-play takes over, there is no going back
+// ---------- backing out a step with Esc/Backspace ----------
+// one shared hook: whichever step is currently waiting on the player (card pick, or target select)
+// sets backHandler to its own undo; only one step is ever open to it at a time. Never while
+// auto-play has taken over - once it's picked for the player, there is no going back.
 const GO_BACK = Symbol('go-back');
-let cardPickBack = null; // resolves the card-pick race below with GO_BACK; null outside that window
+let backHandler = null;
 document.addEventListener('keydown', (e) => {
-  if ((e.key !== 'Escape' && e.key !== 'Backspace') || !cardPickBack || autoPlay) return;
+  if ((e.key !== 'Escape' && e.key !== 'Backspace') || !backHandler || autoPlay) return;
   e.preventDefault();
-  const back = cardPickBack;
-  cardPickBack = null;
+  const back = backHandler;
+  backHandler = null;
   back();
 });
 
@@ -541,16 +542,19 @@ function autoPickCard() {
 function setPlayerSprite(frame) { playerActor.setSprite(frame); }
 
 // ---------- target selection: click a living Franky (auto-picks when only one is left) ----------
+// clicking a target is the confirmation that this card is the one being played - so Esc/Backspace
+// here un-confirms it instead, resolving GO_BACK so the caller returns to picking a card
 function waitForTarget() {
   const alive = aliveEnemies();
   if (alive.length === 1) return Promise.resolve(alive[0]);
   setMessage('เลือกศัตรูที่จะโจมตี (คลิกที่ตัวศัตรู)');
   return new Promise((resolve) => {
-    const pick = (e) => {
+    const stop = () => {
       pendingAuto = null;
+      backHandler = null;
       alive.forEach((x) => { x.el.classList.remove('targetable'); x.hitZone.onclick = null; });
-      resolve(e);
     };
+    const pick = (e) => { stop(); resolve(e); };
     alive.forEach((e) => {
       e.el.classList.add('targetable');
       e.hitZone.onclick = () => pick(e);
@@ -558,6 +562,7 @@ function waitForTarget() {
     // auto-play: a random living Franky
     pendingAuto = () => pick(alive[rand(0, alive.length - 1)]);
     if (autoPlay) scheduleAuto(600);
+    backHandler = () => { stop(); resolve(GO_BACK); };
   });
 }
 
@@ -1740,9 +1745,9 @@ async function battleLoop() {
     const handPicked = renderPlayerHand(hand);
     pendingAuto = autoPickCard;
     if (autoPlay) scheduleAuto(900);
-    const backRequested = new Promise((resolve) => { cardPickBack = () => resolve(GO_BACK); });
+    const backRequested = new Promise((resolve) => { backHandler = () => resolve(GO_BACK); });
     const picked = await Promise.race([handPicked, backRequested]);
-    cardPickBack = null;
+    backHandler = null;
     pendingAuto = null;
     if (picked === GO_BACK) {
       // undo committing to this fight - back to "ต้องการจะทำอะไร?" with the same squad
@@ -1767,6 +1772,7 @@ async function battleLoop() {
     // the storm ultimate hits everyone, so there is no single target to pick
     const isStorm = !!(move.power && move.power.aoe);
     const target = isStorm ? null : await waitForTarget();
+    if (target === GO_BACK) continue; // un-confirm this card, back to picking one
     if (target) currentTarget = target;
     renderBars();
 

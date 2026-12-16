@@ -399,25 +399,28 @@ button { font-family: inherit; }
   white-space: pre-line;
 }
 .choice-row { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
-/* every button in the box shares the message text's own size/color/tone - no border, no fill, a
-   bullet point indented a little under the question instead of a boxed button. Hovering only
-   swaps the cursor to a hand (the default for a button); no color or motion change. */
+/* every button in the box shares the message text's own color/tone, a size a little under the
+   question's own - no border, no fill, a bullet point indented a little under the question
+   instead of a boxed button. Hovering only swaps the cursor to a hand (the default for a button);
+   no color or motion change. */
 .choice-btn {
   min-width: 380px; text-align: left; margin-left: 14px;
-  padding: 2px 22px 2px 0; font-size: 31px; font-weight: 800; line-height: 1.25;
+  padding: 2px 22px 2px 0; font-size: 26px; font-weight: 800; line-height: 1.25;
   border: none; cursor: pointer;
   background: transparent; color: #2b2206;
 }
 .choice-btn::before { content: '•'; margin-right: 10px; }
 .choice-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
-/* auto-play: a one-shot command under the message; once pressed it disappears until the game ends */
+/* auto-play: a one-shot command under the message; once pressed it disappears until the game ends.
+   Bulleted the same way as the choices above it, and the same size as them. */
 .auto-btn {
-  min-width: 380px; text-align: left;
-  padding: 2px 22px 2px 0; font: inherit; font-size: 31px; font-weight: 800; line-height: 1.25;
+  min-width: 380px; text-align: left; margin-left: 14px;
+  padding: 2px 22px 2px 0; font: inherit; font-size: 26px; font-weight: 800; line-height: 1.25;
   border: none; cursor: pointer;
   background: transparent; color: #2b2206;
 }
+.auto-btn::before { content: '•'; margin-right: 10px; }
 .auto-btn[hidden] { display: none; }
 
 .card-row {
