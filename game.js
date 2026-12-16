@@ -1041,6 +1041,7 @@ async function playHitReaction(el, sprite, anim, holdMs = 350, fatal = false) {
     spinSprite(el, deg, FLOAT_TILT_IN_MS, 'ease-in-out');
     await wait(FLOAT_TILT_IN_MS + FLOAT_ATTACKED_HOLD_MS);
     el.classList.remove('hit-shake', 'flash-white');
+    resyncFloatBob(el);
     // recovered: flies home on its normal idle (flickering its 2 idle frames at its own idle pace)
     let idleFrame = 1;
     sprite('IDLE-1');
@@ -1186,6 +1187,16 @@ function spinSprite(el, deg, ms, ease) {
   img.style.setProperty('--rot-ms', `${ms}ms`);
   img.style.setProperty('--rot-ease', ease);
   img.style.rotate = `${deg}deg`;
+}
+
+// .flash-white briefly swaps the sprite img's animation-name to the flash keyframe (see style.css),
+// so its own bob restarts from scratch the moment flash-white is cleared - but the .enemy-tag's bob
+// never stopped, so the two drift out of phase for good unless the tag's is restarted in lockstep.
+function resyncFloatBob(el) {
+  const tag = el.querySelector('.enemy-tag');
+  tag.style.animation = 'none';
+  void tag.offsetWidth; // force the drop to be seen before clearing it, so the bob truly restarts
+  tag.style.animation = '';
 }
 
 // a floating enemy's killing blow: it freezes on its ATTACKED pose (still hovering) for a moment,
