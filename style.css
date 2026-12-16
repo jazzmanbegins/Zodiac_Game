@@ -137,10 +137,20 @@ button { font-family: inherit; }
   --dx: 0px; --dy: 0px;
   z-index: 3;
   transform: translate(var(--dx), var(--dy));
-  transition: transform 0.38s cubic-bezier(.35,.1,.3,1);
+  /* `translate` (separate from transform) carries the hit knockback - see knockback() in game.js -
+     so it never fights with --dx/--dy movement or the hitShake keyframes */
+  /* --move-ms is set per move by moveTo()/advance() in game.js: distance / speed, so every run covers
+     ground at the same pace no matter how far apart the two fighters stand */
+  transition: transform var(--move-ms, 380ms) cubic-bezier(.35,.1,.3,1), translate var(--kb-ms, 150ms) var(--kb-ease, ease-out);
 }
-.fighter.fast-move { transition-duration: 0.15s; }
 .player-fighter { left: 430px; z-index: 4; } /* PLAYER_HOME_Z in game.js */
+/* the ATTACK frame is a 2048 canvas whose figure is ~10% smaller (body 1252/2048 vs 375/550 tall) and
+   whose feet sit higher (1651/2048 = 80.6% vs ~85.3% of the box). Scale it up about its own feet
+   (x centre, y 80.6%), then drop it 4.7% of the box (~18px) so the feet land on the usual line. */
+.player-fighter.frame-attack .sprite-wrap img {
+  transform-origin: 50% 80.6%;
+  transform: translateY(4.7%) scale(1.115);
+}
 /* enemy left/bottom/z-index are set per slot by game.js */
 .enemy-fighter { width: 384px; height: 384px; } /* same size as the player */
 /* only .hit-zone takes clicks: a front-row Franky's transparent sprite box must not block clicks on the back-row Franky behind it */
@@ -240,6 +250,13 @@ button { font-family: inherit; }
   filter: drop-shadow(0 0 14px rgba(255,150,30,0.75));
 }
 
+/* ---------- Impact explosion (fireball / beam hits), placed and animated by playBomb() ---------- */
+.bomb-fx {
+  position: absolute;
+  pointer-events: none;
+  image-rendering: pixelated;
+}
+
 /* ---------- Lightning-ultimate strike on Franky ---------- */
 .lightning-fx {
   position: absolute; bottom: 60px; left: 0; width: 320px; height: 560px;
@@ -253,64 +270,93 @@ button { font-family: inherit; }
 
 /* ---------- Eye Flyer: hovers in place, so it needs its own ground shadow and a bob ---------- */
 .enemy-shadow {
-  position: absolute; left: 50%; bottom: 6%; width: 48%; height: 22px;
+  position: absolute; left: 50%; bottom: 6%; width: 56%; height: 30px;
   transform: translateX(-50%);
   border-radius: 50%;
-  background: radial-gradient(ellipse, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0) 72%);
-  filter: blur(1px);
+  /* a dark, solid core with a short falloff so it reads clearly on the ground */
+  background: radial-gradient(ellipse, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.6) 40%, rgba(0,0,0,0) 72%);
+  opacity: 0.8; /* 20% lighter overall */
   pointer-events: none;
 }
-.enemy-fighter.floating .sprite-wrap img {
-  /* --bob-x/--bob-y/duration/delay are set per-instance in JS (buildEnemies), randomized, so a
-     squad of several Eye Flyers doesn't drift up/down and side to side in perfect unison */
+.enemy-fighter.floating {
+  /* --bob-x/--bob-y (and the duration/delay below) are set per-instance in JS (buildEnemies),
+     randomized, so a squad of several Eye Flyers doesn't drift up/down and side to side in unison */
   --bob-x: 16;
   --bob-y: 16;
-  animation-name: eyeFlyerBob;
-  animation-timing-function: ease-in-out;
-  animation-iteration-count: infinite;
-  animation-duration: 2.2s;
-  animation-delay: 0s;
 }
-@keyframes eyeFlyerBob {
-  0%, 100% { transform: translate(0, 0); }
-  25% { transform: translate(calc(var(--bob-x) * 1px), calc(var(--bob-y) * -0.5px)); }
-  50% { transform: translate(0, calc(var(--bob-y) * -1px)); }
-  75% { transform: translate(calc(var(--bob-x) * -1px), calc(var(--bob-y) * -0.5px)); }
+/* name + HP tag follows the floating body: same idle lift, same bob, same timing (set in JS).
+   Centred by stretching across the box instead of translateX(-50%), so `transform` is free for
+   the sway animation. */
+.enemy-fighter.floating .enemy-tag {
+  left: 0; right: 0; transform: none; justify-content: center;
+  animation-name: eyeFlyerBobY, eyeFlyerBobX;
+  animation-timing-function: ease-in-out, ease-in-out;
+  animation-iteration-count: infinite, infinite;
+  animation-direction: alternate, alternate;
+  animation-duration: 1.1s, 2.2s;
+  transition: top 0.4s ease-in-out;
+}
+.enemy-fighter.floating.hover-lift:not(.dead) .enemy-tag { top: calc(4% - 19%); }
+.enemy-fighter.floating.dead .enemy-tag { animation: none; }
+.enemy-fighter.floating .sprite-wrap img {
+  /* two independent axes, each a smooth ease-in-out back-and-forth (alternate), instead of one
+     4-corner path - a per-segment ease made it stop dead and turn sharply at every corner.
+     Up/down runs twice per side-to-side sway, tracing a soft figure-8. Durations/delays are
+     overridden per instance in JS (buildEnemies). */
+  animation-name: eyeFlyerBobY, eyeFlyerBobX;
+  animation-timing-function: ease-in-out, ease-in-out;
+  animation-iteration-count: infinite, infinite;
+  animation-direction: alternate, alternate;
+  animation-duration: 1.1s, 2.2s;
+  animation-delay: 0s, 0s;
+  position: relative; top: 0;
+  /* rotate: knockback tilt / death spin, timed per hit from JS (spinSprite) */
+  transition: top 0.4s ease-in-out, rotate var(--rot-ms, 180ms) var(--rot-ease, ease-out);
+}
+/* idle hover: the art's baked-in gap is ~17% of the box above its shadow; +40% then +50% on top
+   of that ((17% + 7%) * 1.5 = 36%) -> lifted 19% of the box */
+.enemy-fighter.floating.hover-lift:not(.dead) .sprite-wrap img { top: -19%; }
+/* vertical bob on the `translate` property, horizontal sway on `transform`, so the two never clash */
+@keyframes eyeFlyerBobY {
+  from { translate: 0 0; }
+  to { translate: 0 calc(var(--bob-y) * -1px); }
+}
+@keyframes eyeFlyerBobX {
+  from { transform: translateX(calc(var(--bob-x) * -1px)); }
+  to { transform: translateX(calc(var(--bob-x) * 1px)); }
+}
+/* falling (killing blow, see fallDown in game.js): the bob stops; the drop-and-bounce itself is a
+   JS animation on `top`, the spin a `rotate` transition, while the fighter is flung backwards */
+.enemy-fighter.floating.falling .sprite-wrap img {
+  animation: none; top: 17%;
+  transition: rotate var(--rot-ms, 1000ms) var(--rot-ease, linear);
 }
 /* dead: lies flat on the ground - no bob, no shadow underneath it. The DEAD artwork still frames
    its body with the same headroom as the idle art (baked in so it reads as floating above its own
    shadow), so this drops it straight down to where .enemy-shadow sits (bottom: 6%) instead of
-   leaving it stuck up in the air once it's lying down. */
-.enemy-fighter.floating.dead .sprite-wrap img { animation: none; transform: translateY(17%); }
+   leaving it stuck up in the air once it's lying down. Uses `top` (same 17% as .falling, and the
+   img is the wrap's full height so it equals the old translateY(17%)) so the swap from the fall
+   to the DEAD frame doesn't jump. */
+.enemy-fighter.floating.dead .sprite-wrap img { animation: none; top: 17%; transform: none; translate: none; }
 .enemy-fighter.dead .enemy-shadow { display: none; }
 
 /* ---------- Eye Flyer's "beam" ultimate ----------
-   The emitter sits fixed on its eye; the body's right edge and the head's right-center point both
-   pin to that same spot (transform-origin: right center) and the whole beam - emitter, body, head -
-   rotates together by one shared angle so it points straight at Amnuay instead of staying level and
-   leaving a kink where the head meets the body. Width/height/transform are all set inline by
-   fireBeam() each cast, not fixed here. */
-.beam-emitter-fx, .beam-head-fx {
-  position: absolute; z-index: 9;
-  opacity: 0;
-  pointer-events: none;
-  image-rendering: pixelated;
-  filter: drop-shadow(0 0 16px rgba(255,120,40,0.85));
-}
-.beam-head-fx { transform-origin: right center; }
-.beam-body-wrap {
+   A laser bolt: size, position, background mapping and its flight are set inline by fireBeam().
+   It is never rotated. Same glow as the player's fireball. */
+.beam-laser-fx {
   position: absolute;
-  z-index: 9;
   opacity: 0;
   pointer-events: none;
-  transform-origin: right center;
-  transform: scaleX(0.001);
+  filter: drop-shadow(0 0 14px rgba(255,150,30,0.75));
 }
-.beam-body-fx {
-  position: relative; display: block; width: 100%; height: 100%;
+.beam-laser-art {
+  position: absolute; inset: 0;
+  background-repeat: no-repeat;
   image-rendering: pixelated;
-  filter: drop-shadow(0 0 10px rgba(255,120,40,0.7));
 }
+/* while charging and firing, the bob pauses so the eye (and the glow/laser on it) stays put */
+.enemy-fighter.floating.casting .sprite-wrap img,
+.enemy-fighter.floating.casting .enemy-tag { animation-play-state: paused; }
 
 .fighter.dead .sprite-wrap img { filter: drop-shadow(0 4px 4px rgba(0,0,0,0.35)) brightness(0.85); }
 .fighter.hit-shake { animation: hitShake 0.32s ease; }
