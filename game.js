@@ -173,7 +173,10 @@ const wait = (ms) => new Promise((res) => setTimeout(res, ms));
 const rand = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-function setMessage(text) { dom.messageText.textContent = text; }
+// names (Amnuay, a Franky/Eye Flyer's own name) are bold inside a message; the rest of the
+// sentence stays at the message box's own normal weight (see .message-text in style.css)
+const bold = (name) => `<b>${name}</b>`;
+function setMessage(html) { dom.messageText.innerHTML = html; }
 
 function renderBars() {
   dom.playerLevel.textContent = state.player.level;
@@ -405,7 +408,7 @@ function waitForIntroChoice() {
   return new Promise((resolve) => {
     showChoices([
       { label: 'ต่อสู้', onClick: () => { clearChoices(); resolve(); } },
-      { label: 'ใช้ของ', disabled: true, onClick: () => {} },
+      { label: 'ใช้ Item', disabled: true, onClick: () => {} },
       { label: 'หนี', disabled: true, onClick: () => {} },
     ]);
   });
@@ -450,7 +453,6 @@ function waitForUltimateChoice() {
     const pick = (move) => { pendingAuto = null; clearChoices(); showAutoBtn(true); resolve(move); };
     const opts = POWER_MOVES.map((move) => ({
       label: `${move.label} (${move.cost} BE)`,
-      cls: 'power-opt',
       disabled: state.player.be < move.cost,
       onClick: () => pick(move),
     }));
@@ -532,7 +534,7 @@ function setPlayerSprite(frame) { playerActor.setSprite(frame); }
 function waitForTarget() {
   const alive = aliveEnemies();
   if (alive.length === 1) return Promise.resolve(alive[0]);
-  setMessage('เลือก Franky ที่จะโจมตี (คลิกที่ตัวศัตรู)');
+  setMessage('เลือกศัตรูที่จะโจมตี (คลิกที่ตัวศัตรู)');
   return new Promise((resolve) => {
     const pick = (e) => {
       pendingAuto = null;
@@ -1324,13 +1326,13 @@ async function performPlayerAttack(card, move, target) {
     defended = false;
     animName = 'ATTACKED';
     state.player.be = clamp(state.player.be - move.power.cost, 0, state.player.maxBe);
-    setMessage(`Amnuay ใช้ท่าไม้ตาย "${move.power.label}" ใส่ ${target.name}! โจมตี ${damage} แรง`);
+    setMessage(`${bold('Amnuay')} ใช้ท่าไม้ตาย "${move.power.label}" ใส่ ${bold(target.name)}! โจมตี ${damage} แรง`);
   } else {
     const r = normalRoll;
     damage = r.damage; defended = r.defended;
     // Eye Flyer has no dedicated guard/dodge frame - a miss just leaves it floating in its own idle
     animName = defended ? (ENEMY_KINDS[target.kind].hasGuardPose ? 'GUARD' : null) : 'ATTACKED';
-    setMessage(defended ? `${target.name} ป้องกันได้! ไม่เสียพลัง` : `Amnuay โจมตีโดน! ${target.name} เสียพลัง ${damage}`);
+    setMessage(defended ? `${bold(target.name)} ป้องกันได้! ไม่เสียพลัง` : `${bold('Amnuay')} โจมตีโดน! ${bold(target.name)} เสียพลัง ${damage}`);
   }
 
   if (isFireball) {
@@ -1392,7 +1394,7 @@ async function performStormAttack(card, move) {
 
   const damage = computeUltimateDamage(card.atk, state.player.level, state.enemy.level, move.power.mult);
   state.player.be = clamp(state.player.be - move.power.cost, 0, state.player.maxBe);
-  setMessage(`Amnuay ใช้ท่าไม้ตาย "${move.power.label}"! ฟาด Franky ทั้ง ${targets.length} ตัว ตัวละ ${damage}`);
+  setMessage(`${bold('Amnuay')} ใช้ท่าไม้ตาย "${move.power.label}"! ฟาดศัตรูทั้ง ${targets.length} ตัว ตัวละ ${damage}`);
 
   await strikeLightning(targets);
 
@@ -1532,7 +1534,7 @@ async function performEnemyAttack(attacker, enemyCard, playerDef, move = { type:
     attacker.el.classList.add('casting');
     attacker.setSprite(kind.attackFrame); // LASER-SHOOT: holds this pose while its eye charges, then fires
     const damage = computeUltimateDamage(enemyCard.atk, state.enemy.level, state.player.level, EYEFLYER_BEAM_MULT);
-    setMessage(`${attacker.name} ใช้ท่าไม้ตาย "ยิงลำแสง"! ยิงใส่ Amnuay แรง ${damage}`);
+    setMessage(`${bold(attacker.name)} ใช้ท่าไม้ตาย "ยิงลำแสง"! ยิงใส่ ${bold('Amnuay')} แรง ${damage}`);
 
     await fireBeam(attacker, dom.playerFighter); // the beam's own travel *is* the impact beat for this move
 
@@ -1584,11 +1586,11 @@ async function performEnemyAttack(attacker, enemyCard, playerDef, move = { type:
   if (isFireAttack) {
     damage = computeUltimateDamage(enemyCard.atk, state.enemy.level, state.player.level, EYEFLYER_FIRE_MULT);
     defended = false;
-    setMessage(`${attacker.name} ใช้ท่าไม้ตาย "พุ่งชนเพลิง"! โจมตีโดน Amnuay เสียพลัง ${damage}`);
+    setMessage(`${bold(attacker.name)} ใช้ท่าไม้ตาย "พุ่งชนเพลิง"! โจมตีโดน ${bold('Amnuay')} เสียพลัง ${damage}`);
   } else {
     const r = computeNormalDamage(enemyCard.atk, state.enemy.level, playerDef, state.player.level);
     damage = r.damage; defended = r.defended;
-    setMessage(defended ? `Amnuay ป้องกันการโจมตีของ ${attacker.name} ได้!` : `${attacker.name} โจมตีโดน! Amnuay เสียพลัง ${damage}`);
+    setMessage(defended ? `${bold('Amnuay')} ป้องกันการโจมตีของ ${bold(attacker.name)} ได้!` : `${bold(attacker.name)} โจมตีโดน! ${bold('Amnuay')} เสียพลัง ${damage}`);
   }
   // Amnuay reacts immediately on contact instead of waiting a beat after the charge/claw connects
 
@@ -1675,8 +1677,8 @@ async function resolveRound(playerCard, move, target) {
 
   const shown = target || aliveEnemies()[0];
   renderEnemyReveal(shown, shown.roundCard);
-  const order = turns.map((t) => (t.who === 'player' ? 'Amnuay' : t.who.name.replace('Franky ', ''))).join(' → ');
-  setMessage(`เปิดไพ่! Franky ทุกตัวจะโจมตีด้วย\nลำดับ (DEF สูงก่อน): ${order}`);
+  const order = turns.map((t) => bold(t.who === 'player' ? 'Amnuay' : t.who.name)).join(' → ');
+  setMessage(`เปิดไพ่! ศัตรูทุกตัวจะโจมตีด้วย\nลำดับ (DEF สูงก่อน): ${order}`);
   await wait(1800);
 
   const downed = [];
@@ -1710,9 +1712,9 @@ async function resolveRound(playerCard, move, target) {
 
 // ---------- main game loop ----------
 async function showEncounter() {
-  dom.encounterBanner.textContent = `พบศัตรู Franky ${enemyCount} ตัว!`;
+  dom.encounterBanner.textContent = `พบศัตรู ${enemyCount} ตัว!`;
   dom.encounterBanner.classList.add('show');
-  setMessage(`พบศัตรู Franky ${enemyCount} ตัว ต้องการจะทำอะไร?`);
+  setMessage(`พบศัตรู ${enemyCount} ตัว ต้องการจะทำอะไร?`);
   renderFacedownDeck(6); // cards wait face-down until the player commits to fight
   await waitForIntroChoice();
   dom.encounterBanner.classList.remove('show');
@@ -1722,6 +1724,11 @@ async function battleLoop() {
   while (true) {
     clearRevealSlots();
     setMessage('เลือกไพ่เพื่อโจมตี!');
+    // same stub commands as the intro screen - not wired up to anything yet
+    showChoices([
+      { label: 'ใช้ Item', disabled: true, onClick: () => {} },
+      { label: 'หนี', disabled: true, onClick: () => {} },
+    ]);
     const hand = generateHand(6);
 
     showAutoBtn(true);
@@ -1752,7 +1759,7 @@ async function battleLoop() {
 
     if (currentTarget.hp <= 0 && aliveEnemies().length > 0) currentTarget = aliveEnemies()[0];
     if (downed.length && !playerDown && aliveEnemies().length > 0) {
-      setMessage(`${downed.map((e) => e.name).join(', ')} พ่ายแพ้! เหลือศัตรูอีก ${aliveEnemies().length} ตัว`);
+      setMessage(`${downed.map((e) => bold(e.name)).join(', ')} พ่ายแพ้! เหลือศัตรูอีก ${aliveEnemies().length} ตัว`);
       await wait(1100);
     }
     renderBars();
@@ -1765,7 +1772,7 @@ async function battleLoop() {
       autoPlay = false;
       pendingAuto = null;
       showAutoBtn(false);
-      setMessage(won ? 'คุณชนะ! Franky ทั้งหมดพ่ายแพ้' : 'คุณแพ้! Amnuay สิ้นสติ');
+      setMessage(won ? 'คุณชนะ! ศัตรูทั้งหมดพ่ายแพ้' : `คุณแพ้! ${bold('Amnuay')} สิ้นสติ`);
       showChoices([{
         label: 'เริ่มใหม่',
         onClick: () => { clearChoices(); resetGame(); },
