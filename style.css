@@ -388,7 +388,7 @@ button { font-family: inherit; }
   flex: 0 0 650px; height: 100%;
   background: linear-gradient(180deg, #e9cf8f, #dcb765);
   border-radius: 18px;
-  padding: 14px 24px;
+  padding: 24px 32px; /* keeps every line clear of all four edges */
   /* everything in the box stacks top-to-bottom, hugging the top of the frame: auto-play (when
      shown), then the message, then each command on its own row */
   display: flex; flex-direction: column; justify-content: flex-start; align-items: flex-start; gap: 10px;

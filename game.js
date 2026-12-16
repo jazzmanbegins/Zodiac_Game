@@ -1766,9 +1766,15 @@ async function battleLoop() {
     setMessage('เลือกไพ่เพื่อโจมตี!');
     const handPicked = renderPlayerHand(hand);
     pendingAuto = autoPickCard;
-    if (autoPlay) scheduleAuto(900);
+    if (autoPlay) {
+      scheduleAuto(900);
+    } else {
+      // a clickable stand-in for the Esc/Backspace shortcut, in case the player doesn't know it
+      showChoices([{ label: 'ย้อนกลับ', onClick: () => backHandler() }]);
+    }
     const backRequested = new Promise((resolve) => { backHandler = () => resolve(GO_BACK); });
     const picked = await Promise.race([handPicked, backRequested]);
+    clearChoices();
     backHandler = null;
     pendingAuto = null;
     if (picked === GO_BACK) {
