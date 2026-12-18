@@ -138,17 +138,22 @@ button { font-family: inherit; }
 }
 .encounter-banner.show { opacity: 1; }
 
-/* ---------- Reveal slot (chosen card shown just below each character's own panel, outside its frame) ---------- */
+/* ---------- Reveal slot (chosen cards shown beside each side's own panel, outside its frame) ----------
+   They sit level with the panels' tops, in the strip of sky between the two panels, so they never
+   drop down over the fighters however many heroes the party has. The player's cards run rightwards
+   from its panel's right edge, the enemy's leftwards from its panel's left edge
+   (28px margin + 375px panel + 12px gap = 415px). */
 .reveal-slot {
-  position: absolute; top: 168px; width: 480px;
-  display: flex;
+  position: absolute; top: 22px;
+  display: flex; gap: 8px;
+  z-index: 20;
   pointer-events: none;
 }
-.reveal-slot-player { left: 28px; justify-content: flex-start; gap: 8px; } /* top set by game.js, under the party panel */
-.reveal-wrap.hero-reveal { align-items: flex-start; }
-.reveal-slot-enemy { right: 28px; justify-content: flex-end; }
+.reveal-slot-player { left: 415px; justify-content: flex-start; }
+.reveal-wrap.hero-reveal { align-items: center; }
+.reveal-slot-enemy { right: 415px; justify-content: flex-end; }
 .reveal-card-mini { position: relative; width: 150px; height: 219px; flex-shrink: 0; }
-.reveal-wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.reveal-wrap { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .reveal-caption {
   font-size: 16px; font-weight: 800; color: #f7e9bd;
   background: rgba(0,0,0,0.6); border: 1px solid #d4af37; border-radius: 6px; padding: 2px 10px;
@@ -213,16 +218,18 @@ button { font-family: inherit; }
   position: absolute; left: 28%; right: 28%; top: 14%; bottom: 13%; /* feet sit at ~86% of the box */
   pointer-events: none;
 }
-.enemy-fighter.targetable .hit-zone { pointer-events: auto; cursor: pointer; }
-.enemy-fighter.targetable .hit-zone::after {
+/* heroes are only clickable through their own .hit-zone too (while picking a heal target) */
+.hero-fighter { pointer-events: none; }
+.fighter.targetable .hit-zone { pointer-events: auto; cursor: pointer; }
+.fighter.targetable .hit-zone::after {
   content: ''; position: absolute; left: -12%; right: -12%; bottom: -6px; height: 22px;
   border-radius: 50%; border: 3px solid rgba(255,224,102,0.55);
   animation: targetPulse 0.9s ease-in-out infinite alternate;
 }
-.enemy-fighter.targetable:has(.hit-zone:hover) .hit-zone::after {
+.fighter.targetable:has(.hit-zone:hover) .hit-zone::after {
   border-color: #ffe066; box-shadow: 0 0 14px #ffe066;
 }
-.enemy-fighter.targetable:has(.hit-zone:hover) .sprite-wrap img {
+.fighter.targetable:has(.hit-zone:hover) .sprite-wrap img {
   filter: drop-shadow(0 0 10px #ffe066) drop-shadow(0 10px 8px rgba(0,0,0,0.45));
 }
 @keyframes targetPulse { from { opacity: 0.45; } to { opacity: 1; } }
@@ -275,6 +282,17 @@ button { font-family: inherit; }
   image-rendering: pixelated;
   filter: drop-shadow(0 0 14px rgba(255,150,30,0.75));
 }
+
+/* blue effects (a hero with fxColor 'blue', e.g. Namu): the charge glow, the fireball's halo and the
+   lightning's halo turn blue to match the blue images */
+.fireball-charge.fx-blue .charge-layer-outer {
+  background: radial-gradient(circle, rgba(255,255,255,0.9) 0%, rgba(120,200,255,0.75) 32%, rgba(40,110,255,0.45) 60%, rgba(20,60,255,0) 80%);
+}
+.fireball-charge.fx-blue .charge-layer-core {
+  background: radial-gradient(circle, rgba(255,255,255,1) 0%, rgba(160,220,255,0.95) 40%, rgba(60,140,255,0) 76%);
+}
+.fireball-wrap.fx-blue .fireball-fx { filter: drop-shadow(0 0 14px rgba(60,150,255,0.8)); }
+.lightning-fx.fx-blue { filter: drop-shadow(0 0 18px rgba(110,190,255,0.9)); }
 
 /* ---------- Impact explosion (fireball / beam hits), placed and animated by playBomb() ---------- */
 .bomb-fx {
@@ -384,6 +402,14 @@ button { font-family: inherit; }
 .enemy-fighter.floating.casting .sprite-wrap img,
 .enemy-fighter.floating.casting .enemy-tag { animation-play-state: paused; }
 
+/* heal ultimate: the healed hero blinks with a yellow-gold light for 1s (5 x 0.2s) while its HP
+   refills - the sprite itself is tinted gold and haloed in gold at each peak */
+.fighter.heal-glow .sprite-wrap img { animation: healBlink 0.2s ease-in-out 5 alternate; }
+@keyframes healBlink {
+  from { filter: sepia(0) saturate(1) brightness(1) drop-shadow(0 10px 8px rgba(0,0,0,0.45)); }
+  to { filter: sepia(1) saturate(3.2) brightness(1.55) drop-shadow(0 0 14px #ffd23f) drop-shadow(0 0 32px #ffb300); }
+}
+
 .fighter.dead .sprite-wrap img { filter: drop-shadow(0 4px 4px rgba(0,0,0,0.35)) brightness(0.85); }
 .fighter.hit-shake { animation: hitShake 0.32s ease; }
 @keyframes hitShake {
@@ -471,6 +497,16 @@ button { font-family: inherit; }
 .card-flip-outer.deck-wait { cursor: default; }
 .card-flip-outer.disabled { pointer-events: none; }
 .card-flip-outer.disabled:not(.selected) { filter: grayscale(0.6) brightness(0.6); }
+/* a card another hero already took this round: greyed out, captioned with that hero's name. The grey
+   goes on the faces rather than the whole card, so the caption itself stays bright */
+.card-flip-outer.taken:not(.selected) { filter: none; }
+.card-flip-outer.taken .card-face { filter: grayscale(0.6) brightness(0.5); }
+.card-flip-outer.taken::after {
+  content: attr(data-taken);
+  position: absolute; left: 50%; bottom: -14px; transform: translateX(-50%);
+  font-size: 16px; font-weight: 800; color: #f7e9bd; white-space: nowrap;
+  background: rgba(0,0,0,0.75); border: 1px solid #d4af37; border-radius: 6px; padding: 1px 10px;
+}
 @keyframes cardDeal {
   to { opacity: 1; transform: translateY(0); }
 }

@@ -27,11 +27,11 @@ Everything is laid out in px on a 1920×1080 `#gameRoot`, which `fitGameRoot()` 
 The game flow is async and promise-driven:
 - `runGame()` → `buildHeroes()` → `buildEnemies()` → `showEncounter()` → `battleLoop()`.
 - Each round in `battleLoop`, every living hero in turn runs `chooseHeroAction`:
-  1. Pick a card with `renderPlayerHand` (the hand is re-dealt for each hero).
+  1. Pick a card with `renderPlayerHand`. One hand of 6 is dealt per round (`battleLoop`'s `hand`) and every hero picks from it; a card an earlier hero took is greyed out and labelled with that hero's name (`taken`), and can't be picked again that round.
   2. If the card is that hero's own zodiac (`hero.zodiac`) and BE allows, choose an ultimate with `waitForUltimateChoice` from `hero.moves`.
   3. Pick a target with `waitForTarget`. This is skipped for the `aoe` storm move.
   Then `resolveRound(picks)` runs.
-- Each round first shows the "เลือกวิธีต่อสู้!" gate (`waitForCombatMethod`). Esc/Backspace (or the ย้อนกลับ choice) backs out one step through `backHandler` / `GO_BACK`: from target select to a fresh hand for the same hero, from a hero's card pick to the previous hero's pick, and from the first hero's card pick to the gate.
+- Each round first shows the "เลือกวิธีต่อสู้!" gate (`waitForCombatMethod`). Esc/Backspace (or the ย้อนกลับ choice) backs out one step through `backHandler` / `GO_BACK`: from target select back to the same hero's card pick (same hand), from a hero's card pick to the previous hero's pick, and from the first hero's card pick to the gate.
 - `resolveRound` reveals every living Franky's card. It then runs one turn per actor (every living hero plus every living Franky), ordered by card DEF descending with random tie-breaks. Each enemy attacks a random living hero; a hero whose chosen target already fell attacks another living enemy.
 - The game is lost only when every hero is down.
 - Every user choice is a Promise resolved by a button or a click.
@@ -45,8 +45,9 @@ Each choice point sets `pendingAuto` to a function that makes that choice random
 ### Party (heroes)
 - `HERO_DEFS` defines each hero: image folder (`Image/Character/<Name>/`), `zodiac`, ultimate list (`NAMU_MOVES`, `KIERA_MOVES`), sprite `box` size, `castPoint` (wave glow spot in the POWER-1 pose), `chestFrac` (where enemy beams aim), `runFrame` and `normalFrames`.
 - `PARTY` lists who fights (max `PARTY_MAX` = 4); `buildHeroes()` places them on `HERO_SLOTS` and builds one panel row each (`buildPartyPanel`).
-- Namu: SAGITTARIUS, normal hit PUNCH/KICK, ultimates dash/wave/lightning/storm. Kiera: VIRGO, normal hit = run in (ATTACK) then strike in POWER-1, ultimates wave (POWER-1) and lightning (POWER-2).
+- Namu: SAGITTARIUS, normal hit PUNCH/KICK, ultimates dash/wave/lightning/storm. Kiera: VIRGO, normal hit = run in (ATTACK) then strike in POWER-1, ultimates wave (POWER-1), lightning (POWER-2), fireball volley (`kind: 'volley'`, `aoe`, POWER-1 pose: `performVolleyAttack` fires one fireball at each living enemy in turn) and heal (`kind: 'heal'`, `ally: true`, POWER-2 pose: refills one living hero's HP to full, picked with `waitForAllyTarget` by clicking a hero's `.hit-zone`; the healed hero blinks via `.heal-glow`). `moveUsable` disables a heal while every living hero is at full HP.
 - Move `kind` (`dash` / `wave` / `lightning` / `storm`) decides how an ultimate plays out, not its frame key.
+- Effect colour is per hero: `fxColor` in `HERO_DEFS` (`'orange'` default, `'blue'` for Namu) picks the image folders in `FX_DIRS` (`BALL FIRE` / `ELECTRIC` vs `BALL FIRE BLUE` / `ELECTRIC BLUE`) and the `.fx-blue` CSS class that recolours the charge glow and halos.
 
 ### Actors
 Each entry of `heroes` and of `enemies` share a shape: `{ el, setSprite, idleTimer, idleFrame }`, which is used by `startIdle` and `stopIdle`. Each Franky also carries `name`, `hp`, `slot` (`{left, bottom, z}`), `hitZone` (the only clickable part; `.enemy-fighter` itself is `pointer-events: none`) and a mini HP bar.

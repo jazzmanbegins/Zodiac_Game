@@ -36,9 +36,9 @@ const ENEMY_SIZE = 384; // px, square sprite box - same size as the player; Fran
 // ---------- enemy squad kinds: Franky and Eye Flyer can both show up in any squad slot ----------
 // zodiac + ultimates let a kind use a zodiac-card-triggered special move, the same way the player's
 // own zodiac card unlocks its ultimates (Namu: SAGITTARIUS, Kiera: VIRGO); a kind with no zodiac (Franky) never rolls one.
-// TESTING ONLY: every enemy kind that has ultimates (Eye Flyer) uses one on EVERY turn, whatever card
-// it reveals. Set back to false before shipping.
-const DEBUG_ENEMY_ALWAYS_ULTIMATE = true;
+// TESTING ONLY: when true, every enemy kind that has ultimates (Eye Flyer) uses one on EVERY turn,
+// whatever card it reveals. Off: Eye Flyer only fires an ultimate on its own zodiac card (CAPRICORN).
+const DEBUG_ENEMY_ALWAYS_ULTIMATE = false;
 const ENEMY_KINDS = {
   franky: {
     img: E_IMG,
@@ -85,8 +85,18 @@ const NAMU_MOVES = [
 const KIERA_MOVES = [
   { key: 'POWER-1', kind: 'wave', label: 'คลื่นพลัง', cost: 40, mult: 1.6 },
   { key: 'POWER-2', kind: 'lightning', label: 'สายฟ้า', cost: 60, mult: 2.0 },
+  // fires one fireball at every living enemy in turn, in the POWER-1 pose (no target pick: aoe)
+  { key: 'VOLLEY', kind: 'volley', pose: 'POWER-1', label: 'บอลไฟ', cost: 80, mult: 1.4, aoe: true },
+  // fills one living hero's HP back to full - herself or a teammate - in the POWER-2 pose
+  { key: 'HEAL', kind: 'heal', pose: 'POWER-2', label: 'เติมพลัง', cost: 50, ally: true },
 ];
 const movePose = (power) => power.pose || power.key;
+// a heal is only worth casting while some living hero is below full HP
+function moveUsable(hero, move) {
+  if (hero.be < move.cost) return false;
+  if (move.kind === 'heal') return aliveHeroes().some((h) => h.hp < h.maxHp);
+  return true;
+}
 
 // ---------- state ----------
 const state = {
@@ -165,15 +175,18 @@ const HERO_SLOTS = [
 //   box width from its left, y as a fraction of the box height from its bottom
 // chestFrac: the height (fraction of the box, from its bottom) enemy beams aim at
 // normalFrames: the strike pose(s) of a normal hit, picked at random; runFrame: the run-in pose
+// idleFrames: the frames its idle loop cycles through, in order (IDLE-1, IDLE-2 if not set)
 // frameClass: an extra class toggled on while a given frame shows (Namu's odd-sized ATTACK canvas)
 const HERO_DEFS = {
   namu: {
     name: 'Namu', img: NAMU_IMG, zodiac: 'SAGITTARIUS', moves: NAMU_MOVES,
+    fxColor: 'blue', // his wave / lightning / storm effects are blue
     box: { w: 384, h: 384 },
     castPoint: { x: 431 / 550, y: 237 / 384 },
     chestFrac: 170 / 384,
     runFrame: 'ATTACK', normalFrames: ['PUNCH', 'KICK'],
     frameClass: { ATTACK: 'frame-attack' },
+    hitZone: { left: 31, right: 31, top: 17, bottom: 14 }, // % of the box: IDLE-1 body 170-380 x 93-471 of 550
   },
   kiera: {
     // 2048x2424 canvas; 425px tall puts her body (~250px) just under Namu's (~264px)
@@ -184,7 +197,9 @@ const HERO_DEFS = {
     chestFrac: (2424 - 1200) / 2424,
     // a normal hit: runs in on her lunge (ATTACK) and strikes in the staff-thrust pose (POWER-1)
     runFrame: 'ATTACK', normalFrames: ['POWER-1'],
+    idleFrames: ['IDLE-1', 'IDLE-3'], // IDLE-2 is left out of her idle loop
     frameClass: {},
+    hitZone: { left: 20, right: 34, top: 30, bottom: 11 }, // % of the box: IDLE-1 body 400-1345 x 724-2146
   },
 };
 // who is in the party, in slot order (max PARTY_MAX)
@@ -210,11 +225,15 @@ function buildHeroes() {
     el.style.zIndex = String(slot.z);
     el.style.width = `${def.box.w}px`;
     el.style.height = `${def.box.h}px`;
-    el.innerHTML = `<div class="sprite-wrap"><img src="${def.img('IDLE-1')}" alt="${def.name}"></div>`;
+    // the hit-zone is the hero's clickable body (only while picking a heal target), matched to its
+    // idle silhouette so overlapping heroes never steal each other's clicks
+    const hz = def.hitZone;
+    el.innerHTML = `<div class="sprite-wrap"><img src="${def.img('IDLE-1')}" alt="${def.name}"></div>
+      <div class="hit-zone" style="left:${hz.left}%;right:${hz.right}%;top:${hz.top}%;bottom:${hz.bottom}%"></div>`;
     dom.heroLayer.appendChild(el);
     const spriteImg = el.querySelector('img');
     // big frames: load up front so the first use doesn't flash an empty frame
-    ['ATTACK', 'POWER-1', 'POWER-2'].forEach((f) => { new Image().src = def.img(f); });
+    ['ATTACK', 'POWER-1', 'POWER-2', ...(def.idleFrames || DEFAULT_IDLE_FRAMES)].forEach((f) => { new Image().src = def.img(f); });
     return {
       ...def,
       key,
@@ -223,6 +242,7 @@ function buildHeroes() {
       be: HERO_MAX_BE, maxBe: HERO_MAX_BE,
       size: def.box.h,
       slot, el,
+      hitZone: el.querySelector('.hit-zone'),
       idleTimer: null, idleFrame: 1,
       setSprite(frame) {
         spriteImg.src = def.img(frame);
@@ -263,8 +283,6 @@ function buildPartyPanel() {
       beFill: row.querySelector('.be-fill'), beNum: row.querySelector('.be-num'),
     };
   });
-  // the chosen-card slot sits just under the panel, however many heroes it lists
-  dom.playerRevealSlot.style.top = `${dom.playerPanel.offsetTop + dom.playerPanel.offsetHeight + 12}px`;
 }
 
 // the hero currently choosing (card / ultimate / target) gets highlighted in the panel
@@ -460,12 +478,16 @@ window.addEventListener('keydown', (e) => {
 // an "actor" is a hero or one enemy: { el, setSprite(frame), idleTimer, idleFrame }
 // (Namu's ATTACK artwork is framed smaller and higher on its own canvas than his other frames - his
 // .frame-attack class scales/shifts it back to the same body size and foot line, see style.css)
+const DEFAULT_IDLE_FRAMES = ['IDLE-1', 'IDLE-2'];
 function startIdle(actor) {
   stopIdle(actor);
   actor.idleTimer = setInterval(() => {
-    actor.idleFrame = actor.idleFrame === 1 ? 2 : 1;
-    actor.setSprite(`IDLE-${actor.idleFrame}`);
-  }, actor.idleMs || 650); // each enemy kind can flicker its 2 idle frames at its own rate
+    // steps through the actor's own idle frames in order (IDLE-1, IDLE-2 unless it lists others);
+    // idleFrame counts from 1 = the first frame, which every actor starts on
+    const frames = actor.idleFrames || DEFAULT_IDLE_FRAMES;
+    actor.idleFrame = (actor.idleFrame % frames.length) + 1;
+    actor.setSprite(frames[actor.idleFrame - 1]);
+  }, actor.idleMs || 650); // each enemy kind can flicker its idle frames at its own rate
 }
 function stopIdle(actor) {
   if (actor.idleTimer) clearInterval(actor.idleTimer);
@@ -546,25 +568,42 @@ function waitForIntroChoice() {
 }
 
 let currentHand = []; // the hand on the table this round (auto-play reads it to choose a card)
-function renderPlayerHand(hand) {
+let currentTaken = new Map(); // cards in it already taken by an earlier hero this round (index -> name)
+// One hand is dealt per round and the whole party picks from it: `taken` maps a card's index to
+// the name of the hero who already took it this round - that card stays face-up but greyed out,
+// labelled with the hero's name, and can't be picked again. Calling this again with the SAME hand
+// (the next hero's turn, or backing out a step) keeps the cards face-up instead of re-dealing.
+function renderPlayerHand(hand, taken = new Map()) {
   currentHand = hand;
-  // reuse the face-down deck already sitting on the table if it matches, otherwise deal a fresh one
+  currentTaken = taken;
   let outers = [...dom.cardRow.children];
-  const reusable = outers.length === hand.length
-    && outers.every((o) => o.classList.contains('card-flip-outer') && !o.querySelector('.card-flip-inner').classList.contains('flipped'));
-  if (!reusable) {
-    renderFacedownDeck(hand.length);
-    outers = [...dom.cardRow.children];
+  const alreadyUp = dom.cardRow.dealtHand === hand && outers.length === hand.length
+    && outers.every((o) => o.classList.contains('card-flip-outer') && o.querySelector('.card-flip-inner').classList.contains('flipped'));
+  if (!alreadyUp) {
+    // reuse the face-down deck already sitting on the table if it matches, otherwise deal a fresh one
+    const reusable = outers.length === hand.length
+      && outers.every((o) => o.classList.contains('card-flip-outer') && !o.querySelector('.card-flip-inner').classList.contains('flipped'));
+    if (!reusable) {
+      renderFacedownDeck(hand.length);
+      outers = [...dom.cardRow.children];
+    }
   }
+  dom.cardRow.dealtHand = hand;
 
   return new Promise((resolve) => {
     outers.forEach((outer, i) => {
-      outer.classList.remove('deck-wait', 'disabled', 'selected'); // reset in case this card was closed from last round
+      outer.classList.remove('deck-wait', 'disabled', 'selected', 'taken'); // reset from the last pick / round
+      delete outer.dataset.taken;
       const card = hand[i];
       const inner = outer.querySelector('.card-flip-inner');
-      outer.querySelector('.card-front').innerHTML = buildCardFaceContent(card);
-
-      setTimeout(() => inner.classList.add('flipped'), 200 + i * 90);
+      if (!alreadyUp) {
+        outer.querySelector('.card-front').innerHTML = buildCardFaceContent(card);
+        setTimeout(() => inner.classList.add('flipped'), 200 + i * 90);
+      }
+      if (taken.has(i)) {
+        outer.classList.add('disabled', 'taken');
+        outer.dataset.taken = taken.get(i);
+      }
 
       // assigning (not addEventListener) so reused cards don't pile up stale handlers round after round
       outer.onclick = () => {
@@ -590,7 +629,7 @@ function waitForUltimateChoice(hero) {
     };
     const opts = hero.moves.map((move) => ({
       label: `${move.label} (${move.cost} BE)`,
-      disabled: hero.be < move.cost,
+      disabled: !moveUsable(hero, move),
       onClick: () => pick(move),
     }));
     setMessage(`${hero.name}: ท่าไม้ตาย! เลือกท่าที่จะใช้`);
@@ -599,9 +638,9 @@ function waitForUltimateChoice(hero) {
     // longer move list without growing the (fixed-height) message box taller
     dom.choiceRow.classList.add('power-grid');
     showChoices(opts);
-    // auto-play: a random ultimate among the ones this hero can afford
+    // auto-play: a random ultimate among the ones this hero can afford (and that would do something)
     pendingAuto = () => {
-      const affordable = hero.moves.filter((m) => hero.be >= m.cost);
+      const affordable = hero.moves.filter((m) => moveUsable(hero, m));
       pick(affordable[rand(0, affordable.length - 1)]);
     };
     if (autoPlay) scheduleAuto(700);
@@ -651,19 +690,22 @@ function betterCard(a, b) {
   if (a.atk !== b.atk) return a.atk > b.atk;
   return a.def > b.def;
 }
-function chooseAutoCardIndex(hand, hero) {
-  let best = 0;
-  hand.forEach((c, i) => { if (betterCard(c, hand[best])) best = i; });
+// taken: indexes of cards an earlier hero already used this round - never chosen
+function chooseAutoCardIndex(hand, hero, taken = new Map()) {
+  const free = hand.map((c, i) => i).filter((i) => !taken.has(i));
+  let best = free[0];
+  free.forEach((i) => { if (betterCard(hand[i], hand[best])) best = i; });
 
   const canUltimate = hero.moves.some((m) => hero.be >= m.cost);
   if (canUltimate) {
     let bestZodiac = -1;
-    hand.forEach((c, i) => {
+    free.forEach((i) => {
+      const c = hand[i];
       if (c.zodiac === hero.zodiac && (bestZodiac < 0 || betterCard(c, hand[bestZodiac]))) bestZodiac = i;
     });
     if (bestZodiac >= 0) {
       const z = hand[bestZodiac];
-      const outclassed = hand.some((c) => c.atk > z.atk && c.def > z.def);
+      const outclassed = free.some((i) => hand[i].atk > z.atk && hand[i].def > z.def);
       if (!outclassed) return bestZodiac;
     }
   }
@@ -673,12 +715,12 @@ function chooseAutoCardIndex(hand, hero) {
 // picks a card from the hand (see chooseAutoCardIndex) once the cards have finished flipping face-up
 function autoPickCard() {
   const outers = [...dom.cardRow.children];
-  if (outers.some((o) => o.classList.contains('disabled'))) return; // already chosen
+  if (outers.some((o) => o.classList.contains('selected'))) return; // already chosen
   if (outers.some((o) => !o.querySelector('.card-flip-inner').classList.contains('flipped'))) {
     setTimeout(() => { if (autoPlay && pendingAuto === autoPickCard) autoPickCard(); }, 200);
     return;
   }
-  outers[chooseAutoCardIndex(currentHand, activeHero)].onclick();
+  outers[chooseAutoCardIndex(currentHand, activeHero, currentTaken)].onclick();
 }
 
 // ---------- target selection: click a living enemy (auto-picks when only one is left) ----------
@@ -706,6 +748,33 @@ function waitForTarget(hero) {
     const goBack = () => { stop(); resolve(GO_BACK); };
     backHandler = goBack;
     // a clickable stand-in for the Esc/Backspace shortcut, in case the player doesn't know it
+    if (!autoPlay) showChoices([{ label: 'เลือกไพ่ใบอื่น', onClick: goBack }]);
+  });
+}
+
+// ---------- ally selection: click a living hero to receive a heal ----------
+// same flow as waitForTarget (auto-picks when only one hero is left; Esc/Backspace or the
+// "เลือกไพ่ใบอื่น" choice backs out with GO_BACK). Auto-play heals the most hurt hero.
+function waitForAllyTarget(hero) {
+  const alive = aliveHeroes();
+  if (alive.length === 1) return Promise.resolve(alive[0]);
+  setMessage(`${hero.name}: เลือกเพื่อนที่จะเติมพลังให้ (คลิกที่ตัวละคร)`);
+  return new Promise((resolve) => {
+    const stop = () => {
+      pendingAuto = null;
+      backHandler = null;
+      clearChoices();
+      alive.forEach((x) => { x.el.classList.remove('targetable'); x.hitZone.onclick = null; });
+    };
+    const pick = (h) => { stop(); resolve(h); };
+    alive.forEach((h) => {
+      h.el.classList.add('targetable');
+      h.hitZone.onclick = () => pick(h);
+    });
+    pendingAuto = () => pick(alive.reduce((a, b) => (b.hp / b.maxHp < a.hp / a.maxHp ? b : a)));
+    if (autoPlay) scheduleAuto(600);
+    const goBack = () => { stop(); resolve(GO_BACK); };
+    backHandler = goBack;
     if (!autoPlay) showChoices([{ label: 'เลือกไพ่ใบอื่น', onClick: goBack }]);
   });
 }
@@ -832,7 +901,20 @@ async function advanceToStrike(fighterEl, dx, dy, speed, strikeFn) {
 
 // launches the wave-ultimate fireball from a hero's hand / staff head to its target, fast, flickering between
 // its two fire frames, using the same real-pixel-edge measurement as the melee approach.
-const FIREBALL_FRAMES = ['Image/Effect/Maeries/BALL FIRE/FIREBALL-1.png', 'Image/Effect/Maeries/BALL FIRE/FIREBALL-2.png'];
+// each hero's effects come in its own colour (HERO_DEFS' fxColor): 'orange' (the default) or 'blue'.
+// Each colour has its own image folders; the matching CSS class (.fx-blue) recolours the glows.
+const FX_DIRS = {
+  orange: { fireball: 'BALL FIRE', lightning: 'ELECTRIC' },
+  blue: { fireball: 'BALL FIRE BLUE', lightning: 'ELECTRIC BLUE' },
+};
+const fxFrames = (kind, prefix, color = 'orange') =>
+  [1, 2].map((n) => `Image/Effect/Maeries/${FX_DIRS[color][kind]}/${prefix}-${n}.png`);
+// tags an effect element with the caster's colour class (and clears any other colour)
+function setFxColor(el, color = 'orange') {
+  Object.keys(FX_DIRS).forEach((c) => el.classList.toggle(`fx-${c}`, c === color));
+}
+Object.keys(FX_DIRS).forEach((c) => [...fxFrames('fireball', 'FIREBALL', c), ...fxFrames('lightning', 'LIGHTNING', c)]
+  .forEach((src) => { new Image().src = src; }));
 const FIREBALL_WRAP_H = 113;        // matches .fireball-wrap's height
 
 // charges a glow at Namu's outstretched hand before the wave ultimate fires: it grows in place
@@ -858,12 +940,13 @@ async function chargeFireballGlow(hero) {
   const p = heroCastPoint(hero);
   // a back-row hero's glow stays behind the front-row heroes (it is drawn after the heroes, so an
   // equal z still puts it over its own caster)
-  await chargeGlow(p.x, p.bottom, hero.slot.z === HERO_BACK_Z ? HERO_BACK_Z : 7);
+  await chargeGlow(p.x, p.bottom, hero.slot.z === HERO_BACK_Z ? HERO_BACK_Z : 7, hero.fxColor);
 }
 // the charge-up glow itself, centred on any design-space point (Namu's hand, Eye Flyer's eye),
 // drawn at the given z-index; resolves once it has grown to full size and starts fading
-async function chargeGlow(centerX, centerBottom, zIndex) {
+async function chargeGlow(centerX, centerBottom, zIndex, color = 'orange') {
   const charge = dom.fireballCharge;
+  setFxColor(charge, color);
   const layers = [
     { el: dom.fireballChargeOuter, fromScale: 0.15, toScale: 1.3, fromOpacity: 0.3, toOpacity: 0.85 },
     // the core is fully opaque throughout the charge, not translucent like the outer halo - only
@@ -957,10 +1040,13 @@ async function flyFireball(hero, target) {
   void wrap.offsetWidth; // flush so the travel transition below actually animates
   wrap.style.transition = '';
 
+  const frames = fxFrames('fireball', 'FIREBALL', hero.fxColor);
+  setFxColor(wrap, hero.fxColor);
+  fb.src = frames[0];
   let frame = 0;
   const flicker = setInterval(() => {
     frame = frame ? 0 : 1;
-    fb.src = FIREBALL_FRAMES[frame];
+    fb.src = frames[frame];
   }, 70);
 
   const stopZ = trackEffectZ(wrap, target, hero); // flies behind any Franky standing in front of its path
@@ -994,10 +1080,13 @@ async function flashScreen() {
 
 // strikes a bolt of lightning down onto each given Franky (one for the lightning ultimate, every
 // living one for the storm ultimate) - all bolts crack down and flicker at the same moment.
-const LIGHTNING_FRAMES = ['Image/Effect/Maeries/ELECTRIC/LIGHTNING-1.png', 'Image/Effect/Maeries/ELECTRIC/LIGHTNING-2.png'];
-async function strikeLightning(targets) {
+// color: the caster's effect colour (see FX_DIRS)
+async function strikeLightning(targets, color = 'orange') {
   targets = [].concat(targets);
+  const frames = fxFrames('lightning', 'LIGHTNING', color);
   const base = dom.lightningFx;
+  setFxColor(base, color);
+  base.src = frames[0];
   const scale = currentScale || 1;
   const lfWidthDesign = base.getBoundingClientRect().width / scale || 320;
 
@@ -1028,7 +1117,7 @@ async function strikeLightning(targets) {
   bolts.forEach((lf) => { lf.style.opacity = '1'; });
   const flicker = setInterval(() => {
     frame = frame ? 0 : 1;
-    bolts.forEach((lf) => { lf.src = LIGHTNING_FRAMES[frame]; });
+    bolts.forEach((lf) => { lf.src = frames[frame]; });
   }, 60);
 
   await wait(380);
@@ -1209,20 +1298,22 @@ async function playHitReaction(el, sprite, anim, holdMs = 350, fatal = false) {
 const KNOCKBACK_FRAC = 0.2;
 const KNOCKBACK_OUT_MS = 150;
 const KNOCKBACK_BACK_MS = 550;
-// a floating enemy (Eye Flyer) is light: knocked farther back AND upward, then flies home slowly
+// a floating enemy (Eye Flyer) is light: knocked farther back (level, no lift), then flies home slowly
 const FLOAT_KNOCKBACK_FRAC = 0.4;    // of its box width, backwards
-const FLOAT_KNOCKBACK_UP_FRAC = 0.15; // of its box height, upwards
+// of its box height, upwards - no longer used by a landed hit (that now pushes it straight back,
+// level), only as the unit for its dodge's lift below
+const FLOAT_KNOCKBACK_UP_FRAC = 0.15;
 const FLOAT_KNOCKBACK_OUT_MS = 80;   // knocked away - fast
 const FLOAT_TILT_DELAY_MS = 30;      // the nose starts tipping up this long into the knockback
 const FLOAT_TILT_IN_MS = 130;        // and tips up slowly over this long
-const FLOAT_ATTACKED_HOLD_MS = 260;  // then holds on its ATTACKED pose this much longer before idle
+const FLOAT_ATTACKED_HOLD_MS = 550;  // then holds on its ATTACKED (eyes shut) pose this much longer before idle
 const FLOAT_TILT_OUT_MS = 650;       // levels out again during the flight home
 const FLOAT_KNOCKBACK_BACK_MS = 1100; // flies home - much slower than the knock away
 function knockOut(el) {
   const floating = el.classList.contains('floating');
   const dir = el.classList.contains('hero-fighter') ? -1 : 1;
   const dx = Math.round(dir * el.offsetWidth * (floating ? FLOAT_KNOCKBACK_FRAC : KNOCKBACK_FRAC));
-  const dy = floating ? -Math.round(el.offsetHeight * FLOAT_KNOCKBACK_UP_FRAC) : 0; // - is up on screen
+  const dy = 0; // every hit knocks straight back - a floating enemy stays at its hover height too
   el.style.setProperty('--kb-ms', `${floating ? FLOAT_KNOCKBACK_OUT_MS : KNOCKBACK_OUT_MS}ms`);
   el.style.setProperty('--kb-ease', 'ease-out');
   el.style.translate = `${dx}px ${dy}px`;
@@ -1528,7 +1619,7 @@ async function performPlayerAttack(hero, card, move, target) {
     await chargeFireballGlow(hero); // glow builds at the hand/staff first; the shot fires once it's grown
     await flyFireball(hero, target); // the fireball's flight *is* the travel/impact beat for this move
   } else if (isLightning) {
-    await strikeLightning(target); // the bolt's strike *is* the impact beat for this move
+    await strikeLightning(target, hero.fxColor); // the bolt's strike *is* the impact beat for this move
   }
   // otherwise (normal hit / dash) the punch/kick/charge already landed on arrival - the defender
   // reacts immediately on contact instead of waiting a beat after the swing connects
@@ -1575,6 +1666,46 @@ async function performPlayerAttack(hero, card, move, target) {
 
 // storm ultimate: the hero stays put and a bolt hits every living Franky simultaneously.
 // Returns the Franky knocked out by it.
+// fireball volley: the hero holds its cast pose and fires one fireball after another, one at each
+// living enemy (nearest first), each with its own charge-up. Every target reacts as its own ball
+// lands while the next one is already charging; anyone it finishes off falls right there.
+async function performVolleyAttack(hero, card, move) {
+  const targets = aliveEnemies().sort((a, b) => a.slot.left - b.slot.left);
+  stopIdle(hero);
+  targets.forEach(stopIdle);
+  hero.setSprite(movePose(move.power));
+
+  const damage = computeUltimateDamage(card.atk, hero.level, state.enemy.level, move.power.mult);
+  hero.be = clamp(hero.be - move.power.cost, 0, hero.maxBe);
+  renderBars();
+  setMessage(`${hero.name} ใช้ท่าไม้ตาย "${move.power.label}"! ยิงศัตรูทีละตัวครบ ${targets.length} ตัว ตัวละ ${damage}`);
+
+  const downed = [];
+  const reactions = [];
+  for (const t of targets) {
+    await chargeFireballGlow(hero);
+    await flyFireball(hero, t);
+    t.hp = clamp(t.hp - damage, 0, t.maxHp);
+    renderBars();
+    reactions.push((async () => {
+      await playHitReaction(t.el, (f) => t.setSprite(f), 'ATTACKED', 350, t.hp <= 0);
+      if (t.hp <= 0) {
+        killEnemy(t);
+        downed.push(t);
+      } else {
+        t.setSprite('IDLE-1');
+        startIdle(t);
+      }
+    })());
+  }
+
+  await wait(500); // lingers on the cast pose after the last shot, like the other ranged ultimates
+  hero.setSprite('IDLE-1');
+  startIdle(hero);
+  await Promise.all(reactions);
+  return downed;
+}
+
 async function performStormAttack(hero, card, move) {
   const targets = aliveEnemies();
   stopIdle(hero);
@@ -1586,7 +1717,7 @@ async function performStormAttack(hero, card, move) {
   renderBars();
   setMessage(`${hero.name} ใช้ท่าไม้ตาย "${move.power.label}"! ฟาดศัตรูทั้ง ${targets.length} ตัว ตัวละ ${damage}`);
 
-  await strikeLightning(targets);
+  await strikeLightning(targets, hero.fxColor);
 
   targets.forEach((t) => { t.hp = clamp(t.hp - damage, 0, t.maxHp); });
   renderBars();
@@ -1611,6 +1742,31 @@ async function performStormAttack(hero, card, move) {
     }
   });
   return downed;
+}
+
+// heal ultimate: the caster holds its pose (POWER-2) while the chosen hero blinks with light and its
+// HP fills back to full
+const HEAL_GLOW_MS = 1000; // how long the healed hero blinks (matches .heal-glow's 5 x 0.2s)
+async function performHeal(hero, move, ally) {
+  stopIdle(hero);
+  hero.setSprite(movePose(move.power));
+  hero.be = clamp(hero.be - move.power.cost, 0, hero.maxBe);
+  renderBars();
+  const who = ally === hero ? 'ตัวเอง' : ally.name;
+  setMessage(`${hero.name} ใช้ท่าไม้ตาย "${move.power.label}" ให้${ally === hero ? '' : ' '}${who}! HP เต็ม`);
+
+  ally.el.classList.remove('heal-glow');
+  void ally.el.offsetWidth; // restart the blink even if it is somehow still running
+  ally.el.classList.add('heal-glow');
+  await wait(300);
+  ally.hp = ally.maxHp; // the HP bar fills while it is still blinking
+  renderBars();
+  await wait(HEAL_GLOW_MS - 300);
+  ally.el.classList.remove('heal-glow');
+
+  await wait(200);
+  hero.setSprite('IDLE-1');
+  startIdle(hero);
 }
 
 // Layering for a Franky on the move: every frame, if its drawn pixels overlap any other Franky
@@ -1836,12 +1992,13 @@ function closeAllHandCards() {
   [...dom.cardRow.children].forEach((outer) => {
     const inner = outer.querySelector('.card-flip-inner');
     if (inner) inner.classList.remove('flipped');
-    outer.classList.remove('selected');
+    outer.classList.remove('selected', 'taken');
+    delete outer.dataset.taken;
     outer.classList.add('disabled', 'deck-wait');
   });
 }
 
-// shows each side's chosen card right under that side's own stat panel: every hero's card,
+// shows each side's chosen card beside that side's own stat panel: every hero's card,
 // captioned with its name; the enemy slot shows whichever enemy is acting right now
 const miniCard = (card, width) => `
   <div class="reveal-card-mini"${width ? ` style="width:${width}px;height:${Math.round(width * 219 / 150)}px"` : ''}>
@@ -1850,20 +2007,20 @@ const miniCard = (card, width) => `
     <img class="card-layer" src="${numTopSrc(card.atk)}">
     <img class="card-layer" src="${numBotSrc(card.def)}">
   </div>`;
+// one size for every revealed card: small enough that a full party of 4 still fits beside its panel
+const REVEAL_CARD_W = 100;
 function renderPlayerReveal(picks) {
-  // up to 3 cards fit the panel's width at 130px; a full party of 4 gets slightly smaller ones
-  const w = picks.length <= 3 ? 130 : 110;
   dom.playerRevealSlot.innerHTML = picks.map((p) => `
     <div class="reveal-wrap hero-reveal">
       <div class="reveal-caption">${p.hero.name}</div>
-      ${miniCard(p.card, w)}
+      ${miniCard(p.card, REVEAL_CARD_W)}
     </div>`).join('');
 }
 function renderEnemyReveal(enemy, card) {
   dom.enemyRevealSlot.innerHTML = `
     <div class="reveal-wrap">
       <div class="reveal-caption">${enemy.name}</div>
-      ${miniCard(card)}
+      ${miniCard(card, REVEAL_CARD_W)}
     </div>`;
 }
 function clearRevealSlots() {
@@ -1890,7 +2047,7 @@ async function resolveRound(picks) {
     }),
   ].sort((a, b) => (b.def - a.def) || (b.tie - a.tie));
 
-  const firstPick = picks.find((p) => p.target);
+  const firstPick = picks.find((p) => p.target && !(p.move.power && p.move.power.ally));
   const shown = firstPick ? firstPick.target : aliveEnemies()[0];
   renderEnemyReveal(shown, shown.roundCard);
   const order = turns.map((t) => (t.who === 'hero' ? t.pick.hero.name : t.who.name)).join(' → ');
@@ -1903,7 +2060,14 @@ async function resolveRound(picks) {
       const { hero, card, move } = turn.pick;
       if (hero.hp <= 0) continue;              // knocked out earlier this round, loses its turn
       if (aliveEnemies().length === 0) break;  // nothing left to hit
-      if (move.power && move.power.aoe) {
+      if (move.power && move.power.ally) {
+        // its chosen teammate fell earlier this round: the heal goes to the most hurt living hero
+        let ally = turn.pick.target;
+        if (!ally || ally.hp <= 0) ally = aliveHeroes().reduce((a, b) => (b.hp / b.maxHp < a.hp / a.maxHp ? b : a));
+        await performHeal(hero, move, ally);
+      } else if (move.power && move.power.kind === 'volley') {
+        downed.push(...await performVolleyAttack(hero, card, move));
+      } else if (move.power && move.power.aoe) {
         downed.push(...await performStormAttack(hero, card, move));
       } else {
         let target = turn.pick.target;
@@ -1972,19 +2136,14 @@ async function showEncounter() {
 
 // one hero's choices for this round: a card, then (on its own zodiac, BE allowing) an ultimate,
 // then a target (skipped for the storm ultimate, which hits everyone).
-// Returns { hero, card, move, target }, or GO_BACK if the player backs out of the card pick.
-// Backing out of the target select instead deals this hero a fresh hand (as for a single hero).
-async function chooseHeroAction(hero) {
+// hand: the round's one shared hand; taken: its cards already used by earlier heroes this round.
+// Returns { hero, card, cardIndex, move, target }, or GO_BACK if the player backs out of the card
+// pick. Backing out of the target select returns to this hero's card pick, same hand.
+async function chooseHeroAction(hero, hand, taken) {
   setActiveHero(hero);
-  if ([...dom.cardRow.querySelectorAll('.card-flip-inner')].some((c) => c.classList.contains('flipped'))) {
-    // the previous hero's hand closes back face-down before this hero's hand is dealt
-    closeAllHandCards();
-    await wait(450);
-  }
-  let hand = generateHand(6);
   while (true) {
     setMessage(`${hero.name}: เลือกไพ่เพื่อโจมตี!`);
-    const handPicked = renderPlayerHand(hand);
+    const handPicked = renderPlayerHand(hand, taken);
     pendingAuto = autoPickCard;
     if (autoPlay) {
       scheduleAuto(900);
@@ -2002,8 +2161,7 @@ async function chooseHeroAction(hero) {
 
     let move = { type: 'normal' };
     if (card.zodiac === hero.zodiac) {
-      const cheapest = Math.min(...hero.moves.map((m) => m.cost));
-      if (hero.be < cheapest) {
+      if (!hero.moves.some((m) => moveUsable(hero, m))) {
         setMessage(`ไพ่ตรงราศี ${hero.zodiac} แต่ BE ของ ${hero.name} ไม่พอ! ใช้โจมตีปกติแทน`);
         await wait(1200);
       } else {
@@ -2013,25 +2171,24 @@ async function chooseHeroAction(hero) {
     }
 
     const isStorm = !!(move.power && move.power.aoe);
-    const target = isStorm ? null : await waitForTarget(hero);
-    if (target === GO_BACK) {
-      // un-confirm this card - a fresh hand, straight back to this hero's card pick
-      hand = generateHand(6);
-      renderFacedownDeck(hand.length);
-      continue;
-    }
-    if (target) currentTarget = target;
+    const isAlly = !!(move.power && move.power.ally);
+    const target = isStorm ? null : await (isAlly ? waitForAllyTarget(hero) : waitForTarget(hero));
+    if (target === GO_BACK) continue; // un-confirm this card - back to this hero's card pick, same hand
+    if (target && !isAlly) currentTarget = target;
     renderBars();
-    return { hero, card, move, target };
+    return { hero, card, cardIndex: hand.indexOf(card), move, target };
   }
 }
 
 async function battleLoop() {
+  // the round's hand: dealt once, kept if the player backs out to the gate, cleared after the round
+  let hand = null;
   outer: while (true) {
     clearRevealSlots();
     showAutoBtn(false);
     setActiveHero(null);
     renderFacedownDeck(6); // cards wait face-down until a method is chosen below
+    if (!hand) hand = generateHand(6);
 
     if (!autoPlay) {
       const method = await waitForCombatMethod();
@@ -2039,19 +2196,19 @@ async function battleLoop() {
       if (method === 'auto') autoPlay = true;
     }
 
-    // every living hero picks in turn. Backing out of a hero's card pick returns to the hero before
-    // it (undoing that hero's pick), or - for the first hero - to the "เลือกวิธีต่อสู้!" gate above
+    // every living hero picks in turn from the same hand, one card each. Backing out of a hero's card
+    // pick returns to the hero before it (undoing that hero's pick, so its card is free again), or -
+    // for the first hero - to the "เลือกวิธีต่อสู้!" gate above
     const picks = [];
     const party = aliveHeroes();
     for (let i = 0; i < party.length;) {
-      const pick = await chooseHeroAction(party[i]);
+      const taken = new Map(picks.map((p) => [p.cardIndex, p.hero.name]));
+      const pick = await chooseHeroAction(party[i], hand, taken);
       if (pick === GO_BACK) {
-        dom.cardRow.innerHTML = '';
-        if (i === 0) continue outer;
+        if (i === 0) { dom.cardRow.innerHTML = ''; continue outer; }
         picks.pop();
         i -= 1;
         renderPlayerReveal(picks);
-        renderFacedownDeck(6);
         continue;
       }
       picks.push(pick);
@@ -2061,6 +2218,7 @@ async function battleLoop() {
     setActiveHero(null);
 
     const { partyDown, downed } = await resolveRound(picks);
+    hand = null; // a fresh hand is dealt for the next round
 
     if (currentTarget.hp <= 0 && aliveEnemies().length > 0) currentTarget = aliveEnemies()[0];
     if (downed.length && !partyDown && aliveEnemies().length > 0) {
