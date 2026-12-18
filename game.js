@@ -17,10 +17,11 @@ const ZODIACS = [
 ];
 const NUMBER_WORDS = ['ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE'];
 
-const PLAYER_ZODIAC = 'SAGITTARIUS';
-
-const P_IMG = (f) => `Image/Maries/${f}.png`;
-const E_IMG = (f) => `Image/Franken/FRANKEN_${f}.png`;
+// every hero's frames live in Image/Character/<Name>/<FRAME>.png
+const HERO_IMG = (dir) => (f) => `Image/Character/${dir}/${f}.png`;
+const NAMU_IMG = HERO_IMG('Namu');
+const KIERA_IMG = HERO_IMG('Kiera');
+const E_IMG = (f) => `Image/Enemies/Franky/FRANKEN_${f}.png`;
 // frames are .png unless the name already carries its own extension (the .webp death frames)
 const EF_IMG = (f) => `Image/Enemies/Eye Flyer/${f}${/\.\w+$/.test(f) ? '' : '.png'}`;
 // Eye Flyer's killing-blow animation: flickers between these two from the hit until it lands
@@ -34,7 +35,7 @@ const ENEMY_SIZE = 384; // px, square sprite box - same size as the player; Fran
 
 // ---------- enemy squad kinds: Franky and Eye Flyer can both show up in any squad slot ----------
 // zodiac + ultimates let a kind use a zodiac-card-triggered special move, the same way the player's
-// own SAGITTARIUS card unlocks POWER_MOVES; a kind with no zodiac (Franky) never rolls one.
+// own zodiac card unlocks its ultimates (Namu: SAGITTARIUS, Kiera: VIRGO); a kind with no zodiac (Franky) never rolls one.
 // TESTING ONLY: every enemy kind that has ultimates (Eye Flyer) uses one on EVERY turn, whatever card
 // it reveals. Set back to false before shipping.
 const DEBUG_ENEMY_ALWAYS_ULTIMATE = true;
@@ -70,19 +71,27 @@ const ENEMY_KINDS = {
 function numTopSrc(n) { return C_IMG(`${NUMBER_WORDS[n - 1]}-TOP`); }
 function numBotSrc(n) { return C_IMG(`${NUMBER_WORDS[n - 1]}`); }
 
-// ---------- ultimate move definitions ----------
-const POWER_MOVES = [
-  { key: 'POWER-3', label: 'พุ่งชน', cost: 20, mult: 1.3 },
-  { key: 'POWER-1', label: 'คลื่นพลัง', cost: 40, mult: 1.6 },
-  { key: 'POWER-2', label: 'สายฟ้า', cost: 60, mult: 2.0 },
+// ---------- ultimate move definitions (one list per hero) ----------
+// kind: how the move plays out - 'dash' (runs in on its own pose), 'wave' (charge glow + fireball
+// from the hand/staff), 'lightning' (a bolt on the target), 'storm' (a bolt on every living enemy)
+// pose: the hero frame held during the move (defaults to key)
+const NAMU_MOVES = [
+  { key: 'POWER-3', kind: 'dash', label: 'พุ่งชน', cost: 20, mult: 1.3 },
+  { key: 'POWER-1', kind: 'wave', label: 'คลื่นพลัง', cost: 40, mult: 1.6 },
+  { key: 'POWER-2', kind: 'lightning', label: 'สายฟ้า', cost: 60, mult: 2.0 },
   // hits every living Franky at once with its own bolt; uses the lightning pose (POWER-2)
-  { key: 'STORM', pose: 'POWER-2', label: 'พายุสายฟ้า', cost: 90, mult: 1.5, aoe: true },
+  { key: 'STORM', kind: 'storm', pose: 'POWER-2', label: 'พายุสายฟ้า', cost: 90, mult: 1.5, aoe: true },
 ];
+const KIERA_MOVES = [
+  { key: 'POWER-1', kind: 'wave', label: 'คลื่นพลัง', cost: 40, mult: 1.6 },
+  { key: 'POWER-2', kind: 'lightning', label: 'สายฟ้า', cost: 60, mult: 2.0 },
+];
+const movePose = (power) => power.pose || power.key;
 
 // ---------- state ----------
 const state = {
-  player: { name: 'Amnuay', level: 1, hp: 100, maxHp: 100, be: 100, maxBe: 100 },
-  // shared level for every Franky (ctrl +/-); each Franky's own HP lives in `enemies`
+  // shared level for every Franky (ctrl +/-); each Franky's own HP lives in `enemies`,
+  // each hero's own level/HP/BE lives in `heroes`
   enemy: { level: 1 },
 };
 
@@ -108,13 +117,13 @@ const ENEMY_STEP = (ENEMY_LAST_LEFT - ENEMY_FIRST_LEFT) / (ENEMY_MAX - 1); // ~1
 //  - front (lower) row runner: goes BEHIND its row-mates (B stays on top of D when D runs past it)
 //  - back (upper) row runner: goes OVER its back-row mates (E runs over C and A) but still
 //    behind the whole front row
-// and only once it is clear of them all does it come up over Amnuay.
+// and only once it is clear of them all does it come up over Namu.
 const Z_BACK_ROW = 2;
 const PLAYER_HOME_Z = 4;
 const Z_FRONT_ROW = 6;
 const Z_BACK_RUNNER = 5;   // back-row attacker passing Franky: over the back row, under the front row
 const Z_FRONT_RUNNER = 5;  // front-row attacker passing Franky: under its row-mates, over the back row
-const Z_ATTACKER_CLEAR = 7; // attacker clear of every Franky: over Amnuay
+const Z_ATTACKER_CLEAR = 7; // attacker clear of every Franky: over Namu
 const ENEMY_GRID_SLOTS = Array.from({ length: ENEMY_MAX }, (_, i) => {
   const fromRight = ENEMY_MAX - 1 - i;
   const front = fromRight % 2 === 0;
@@ -135,15 +144,149 @@ function enemySlots(count) {
 let enemies = [];
 let currentTarget = null; // the Franky shown in the top-right panel
 
+// ---------- our party: up to PARTY_MAX heroes fight together on the left half ----------
+// Each hero has its own HP/BE/level, its own zodiac card (which unlocks its own ultimates) and picks
+// its own card + target every round. Heroes stand in two rows like the enemies, mirrored: the front
+// row (lower, drawn over) at z HERO_FRONT_Z, the back row (higher, drawn behind) at HERO_BACK_Z -
+// both between the enemy back row (2) and front row (6).
+const PARTY_MAX = 4;
+const HERO_FRONT_Z = PLAYER_HOME_Z; // 4
+const HERO_BACK_Z = 3;
+// slot 0 is Namu's original spot, so every effect tuned around it still lines up
+const HERO_SLOTS = [
+  { left: 430, bottom: 70, z: HERO_FRONT_Z },
+  { left: 262, bottom: 210, z: HERO_BACK_Z },
+  { left: 120, bottom: 55, z: HERO_FRONT_Z },
+  { left: -30, bottom: 210, z: HERO_BACK_Z },
+];
+// box: the fighter's sprite box in design px; its aspect matches the art's own canvas, so the art
+//   fills it exactly and SPRITE_BOUNDS fractions apply to the box directly
+// castPoint: where the wave ultimate's charge glow sits in the POWER-1 pose - x as a fraction of the
+//   box width from its left, y as a fraction of the box height from its bottom
+// chestFrac: the height (fraction of the box, from its bottom) enemy beams aim at
+// normalFrames: the strike pose(s) of a normal hit, picked at random; runFrame: the run-in pose
+// frameClass: an extra class toggled on while a given frame shows (Namu's odd-sized ATTACK canvas)
+const HERO_DEFS = {
+  namu: {
+    name: 'Namu', img: NAMU_IMG, zodiac: 'SAGITTARIUS', moves: NAMU_MOVES,
+    box: { w: 384, h: 384 },
+    castPoint: { x: 431 / 550, y: 237 / 384 },
+    chestFrac: 170 / 384,
+    runFrame: 'ATTACK', normalFrames: ['PUNCH', 'KICK'],
+    frameClass: { ATTACK: 'frame-attack' },
+  },
+  kiera: {
+    // 2048x2424 canvas; 425px tall puts her body (~250px) just under Namu's (~264px)
+    name: 'Kiera', img: KIERA_IMG, zodiac: 'VIRGO', moves: KIERA_MOVES,
+    box: { w: Math.round(425 * 2048 / 2424), h: 425 },
+    // the ornament at the head of her staff, pointed forward in POWER-1: (1949, 1288) on the canvas
+    castPoint: { x: 1949 / 2048, y: (2424 - 1288) / 2424 },
+    chestFrac: (2424 - 1200) / 2424,
+    // a normal hit: runs in on her lunge (ATTACK) and strikes in the staff-thrust pose (POWER-1)
+    runFrame: 'ATTACK', normalFrames: ['POWER-1'],
+    frameClass: {},
+  },
+};
+// who is in the party, in slot order (max PARTY_MAX)
+const PARTY = ['namu', 'kiera'];
+const HERO_MAX_HP = 100;
+const HERO_MAX_BE = 100;
+let heroes = [];
+
+function aliveHeroes() { return heroes.filter((h) => h.hp > 0); }
+
+function buildHeroes() {
+  heroes.forEach((h) => stopIdle(h));
+  dom.heroLayer.innerHTML = '';
+  // keep each hero's level across games (it's only changed by the +/- test keys)
+  const prevLevels = Object.fromEntries(heroes.map((h) => [h.key, h.level]));
+  heroes = PARTY.slice(0, PARTY_MAX).map((key, i) => {
+    const def = HERO_DEFS[key];
+    const slot = HERO_SLOTS[i];
+    const el = document.createElement('div');
+    el.className = 'fighter hero-fighter';
+    el.style.left = `${slot.left}px`;
+    el.style.bottom = `${slot.bottom}px`;
+    el.style.zIndex = String(slot.z);
+    el.style.width = `${def.box.w}px`;
+    el.style.height = `${def.box.h}px`;
+    el.innerHTML = `<div class="sprite-wrap"><img src="${def.img('IDLE-1')}" alt="${def.name}"></div>`;
+    dom.heroLayer.appendChild(el);
+    const spriteImg = el.querySelector('img');
+    // big frames: load up front so the first use doesn't flash an empty frame
+    ['ATTACK', 'POWER-1', 'POWER-2'].forEach((f) => { new Image().src = def.img(f); });
+    return {
+      ...def,
+      key,
+      level: prevLevels[key] || 1,
+      hp: HERO_MAX_HP, maxHp: HERO_MAX_HP,
+      be: HERO_MAX_BE, maxBe: HERO_MAX_BE,
+      size: def.box.h,
+      slot, el,
+      idleTimer: null, idleFrame: 1,
+      setSprite(frame) {
+        spriteImg.src = def.img(frame);
+        Object.entries(def.frameClass).forEach(([f, cls]) => el.classList.toggle(cls, frame === f));
+      },
+    };
+  });
+  buildPartyPanel();
+}
+
+// the top-left panel: one compact row per hero (name, level, HP, BE)
+function buildPartyPanel() {
+  dom.playerPanel.innerHTML = heroes.map((h) => `
+    <div class="hero-row" data-hero="${h.key}">
+      <div class="hero-id">
+        <span class="hero-name">${h.name}</span>
+        <span class="level-wrap">Lv. <span class="level-value">${h.level}</span></span>
+      </div>
+      <div class="hero-bars">
+        <div class="bar-row">
+          <span class="bar-label">HP</span>
+          <div class="bar-track hp-track"><div class="bar-fill hp-fill"></div></div>
+          <span class="bar-num hp-num"></span>
+        </div>
+        <div class="bar-row">
+          <span class="bar-label">BE</span>
+          <div class="bar-track be-track"><div class="bar-fill be-fill"></div></div>
+          <span class="bar-num be-num"></span>
+        </div>
+      </div>
+    </div>`).join('');
+  heroes.forEach((h) => {
+    const row = dom.playerPanel.querySelector(`[data-hero="${h.key}"]`);
+    h.ui = {
+      row,
+      level: row.querySelector('.level-value'),
+      hpFill: row.querySelector('.hp-fill'), hpNum: row.querySelector('.hp-num'),
+      beFill: row.querySelector('.be-fill'), beNum: row.querySelector('.be-num'),
+    };
+  });
+  // the chosen-card slot sits just under the panel, however many heroes it lists
+  dom.playerRevealSlot.style.top = `${dom.playerPanel.offsetTop + dom.playerPanel.offsetHeight + 12}px`;
+}
+
+// the hero currently choosing (card / ultimate / target) gets highlighted in the panel
+let activeHero = null;
+function setActiveHero(hero) {
+  activeHero = hero;
+  heroes.forEach((h) => h.ui.row.classList.toggle('active', h === hero));
+}
+
+function killHero(hero) {
+  stopIdle(hero);
+  hero.setSprite('DEAD');
+  hero.el.classList.add('dead');
+  hero.ui.row.classList.add('down');
+}
+
 // ---------- dom refs ----------
 const dom = {
   gameRoot: document.getElementById('gameRoot'),
-  playerLevel: document.getElementById('playerLevel'),
+  playerPanel: document.getElementById('playerPanel'),
+  heroLayer: document.getElementById('heroLayer'),
   enemyLevel: document.getElementById('enemyLevel'),
-  playerHpFill: document.getElementById('playerHpFill'),
-  playerHpNum: document.getElementById('playerHpNum'),
-  playerBeFill: document.getElementById('playerBeFill'),
-  playerBeNum: document.getElementById('playerBeNum'),
   enemyName: document.getElementById('enemyName'),
   enemyLayer: document.getElementById('enemyLayer'),
   enemyHpFill: document.getElementById('enemyHpFill'),
@@ -151,8 +294,6 @@ const dom = {
   encounterBanner: document.getElementById('encounterBanner'),
   playerRevealSlot: document.getElementById('playerRevealSlot'),
   enemyRevealSlot: document.getElementById('enemyRevealSlot'),
-  playerFighter: document.getElementById('playerFighter'),
-  playerSprite: document.getElementById('playerSprite'),
   fireballCharge: document.getElementById('fireballCharge'),
   fireballChargeOuter: document.getElementById('fireballChargeOuter'),
   fireballChargeCore: document.getElementById('fireballChargeCore'),
@@ -176,12 +317,14 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 function setMessage(text) { dom.messageText.textContent = text; }
 
 function renderBars() {
-  dom.playerLevel.textContent = state.player.level;
   dom.enemyLevel.textContent = state.enemy.level;
-  dom.playerHpFill.style.width = `${(state.player.hp / state.player.maxHp) * 100}%`;
-  dom.playerHpNum.textContent = `${Math.max(0, state.player.hp)}/${state.player.maxHp}`;
-  dom.playerBeFill.style.width = `${(state.player.be / state.player.maxBe) * 100}%`;
-  dom.playerBeNum.textContent = `${state.player.be}/${state.player.maxBe}`;
+  heroes.forEach((h) => {
+    h.ui.level.textContent = h.level;
+    h.ui.hpFill.style.width = `${(h.hp / h.maxHp) * 100}%`;
+    h.ui.hpNum.textContent = `${Math.max(0, h.hp)}/${h.maxHp}`;
+    h.ui.beFill.style.width = `${(h.be / h.maxBe) * 100}%`;
+    h.ui.beNum.textContent = `${h.be}/${h.maxBe}`;
+  });
   enemies.forEach((e) => {
     e.hpFill.style.width = `${(e.hp / e.maxHp) * 100}%`;
   });
@@ -277,7 +420,7 @@ function buildEnemies() {
 }
 
 // ---------- level test controls ----------
-// plain "+" / "-": Amnuay's level ±1 (1-99)
+// plain "+" / "-": every hero's level ±1 (1-99)
 // ctrl + "+" / "-": Franky's level ±5 (1-99)
 // both levels scale damage the same way (see levelMult in combat math)
 function flashLevel(el) {
@@ -298,34 +441,25 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
-  state.player.level = clamp(state.player.level + (isPlus ? 1 : -1), 1, 99);
-  flashLevel(dom.playerLevel);
+  heroes.forEach((h) => {
+    h.level = clamp(h.level + (isPlus ? 1 : -1), 1, 99);
+    flashLevel(h.ui.level);
+  });
   renderBars();
 });
 
-// ---------- BE test control: "B" fills Amnuay's BE to max (BE no longer regenerates on its own) ----------
+// ---------- BE test control: "B" fills every hero's BE to max (BE no longer regenerates on its own) ----------
 window.addEventListener('keydown', (e) => {
   if (e.key !== 'b' && e.key !== 'B') return;
-  state.player.be = state.player.maxBe;
+  heroes.forEach((h) => { h.be = h.maxBe; });
   renderBars();
   setMessage('ทดสอบ: เติม BE เต็ม!');
 });
 
 // ---------- idle animation loop ----------
-// an "actor" is the player or one Franky: { el, setSprite(frame), idleTimer, idleFrame }
-// ATTACK.png is large (~6.8 MB): load it up front so the first run-in doesn't show an empty frame
-new Image().src = P_IMG('ATTACK');
-const playerActor = {
-  el: dom.playerFighter,
-  setSprite(frame) {
-    dom.playerSprite.src = P_IMG(frame);
-    // ATTACK's artwork is framed smaller and higher on its own canvas than the other frames - this
-    // class scales/shifts it back to the same body size and foot line (see .frame-attack in style.css)
-    dom.playerFighter.classList.toggle('frame-attack', frame === 'ATTACK');
-  },
-  idleTimer: null, idleFrame: 1,
-};
-
+// an "actor" is a hero or one enemy: { el, setSprite(frame), idleTimer, idleFrame }
+// (Namu's ATTACK artwork is framed smaller and higher on its own canvas than his other frames - his
+// .frame-attack class scales/shifts it back to the same body size and foot line, see style.css)
 function startIdle(actor) {
   stopIdle(actor);
   actor.idleTimer = setInterval(() => {
@@ -338,7 +472,7 @@ function stopIdle(actor) {
   actor.idleTimer = null;
 }
 function startAllIdle() {
-  startIdle(playerActor);
+  aliveHeroes().forEach(startIdle);
   aliveEnemies().forEach(startIdle);
 }
 
@@ -445,21 +579,21 @@ function renderPlayerHand(hand) {
   });
 }
 
-function waitForUltimateChoice() {
+function waitForUltimateChoice(hero) {
   return new Promise((resolve) => {
     const pick = (move) => { pendingAuto = null; clearChoices(); showAutoBtn(true); resolve(move); };
-    const opts = POWER_MOVES.map((move) => ({
+    const opts = hero.moves.map((move) => ({
       label: `${move.label} (${move.cost} BE)`,
       cls: 'power-opt',
-      disabled: state.player.be < move.cost,
+      disabled: hero.be < move.cost,
       onClick: () => pick(move),
     }));
-    setMessage('ท่าไม้ตาย! เลือกท่าที่จะใช้');
-    showAutoBtn(false); // keep the box to message + 4 moves so the column fits
+    setMessage(`${hero.name}: ท่าไม้ตาย! เลือกท่าที่จะใช้`);
+    showAutoBtn(false); // keep the box to message + up to 4 moves so the column fits
     showChoices(opts);
-    // auto-play: a random ultimate among the ones Amnuay can afford
+    // auto-play: a random ultimate among the ones this hero can afford
     pendingAuto = () => {
-      const affordable = POWER_MOVES.filter((m) => state.player.be >= m.cost);
+      const affordable = hero.moves.filter((m) => hero.be >= m.cost);
       pick(affordable[rand(0, affordable.length - 1)]);
     };
     if (autoPlay) scheduleAuto(700);
@@ -486,7 +620,7 @@ dom.autoBtn.addEventListener('click', () => {
 
 // auto-play's card choice (no randomness):
 // 1. Normally the card with the highest attack + defence (ties: higher attack, then higher defence).
-// 2. If Amnuay can afford an ultimate and holds a card of his own zodiac, it prefers that card, to
+// 2. If the hero can afford an ultimate and holds a card of its own zodiac, it prefers that card, to
 //    use the ultimate - UNLESS that card is beaten on BOTH attack and defence by another card in
 //    the hand; then the ultimate isn't worth it and rule 1 applies.
 function cardScore(c) { return c.atk + c.def; }
@@ -495,15 +629,15 @@ function betterCard(a, b) {
   if (a.atk !== b.atk) return a.atk > b.atk;
   return a.def > b.def;
 }
-function chooseAutoCardIndex(hand) {
+function chooseAutoCardIndex(hand, hero) {
   let best = 0;
   hand.forEach((c, i) => { if (betterCard(c, hand[best])) best = i; });
 
-  const canUltimate = state.player.be >= POWER_MOVES[0].cost;
+  const canUltimate = hero.moves.some((m) => hero.be >= m.cost);
   if (canUltimate) {
     let bestZodiac = -1;
     hand.forEach((c, i) => {
-      if (c.zodiac === PLAYER_ZODIAC && (bestZodiac < 0 || betterCard(c, hand[bestZodiac]))) bestZodiac = i;
+      if (c.zodiac === hero.zodiac && (bestZodiac < 0 || betterCard(c, hand[bestZodiac]))) bestZodiac = i;
     });
     if (bestZodiac >= 0) {
       const z = hand[bestZodiac];
@@ -522,17 +656,14 @@ function autoPickCard() {
     setTimeout(() => { if (autoPlay && pendingAuto === autoPickCard) autoPickCard(); }, 200);
     return;
   }
-  outers[chooseAutoCardIndex(currentHand)].onclick();
+  outers[chooseAutoCardIndex(currentHand, activeHero)].onclick();
 }
 
-// ---------- sprite action helpers ----------
-function setPlayerSprite(frame) { playerActor.setSprite(frame); }
-
-// ---------- target selection: click a living Franky (auto-picks when only one is left) ----------
-function waitForTarget() {
+// ---------- target selection: click a living enemy (auto-picks when only one is left) ----------
+function waitForTarget(hero) {
   const alive = aliveEnemies();
   if (alive.length === 1) return Promise.resolve(alive[0]);
-  setMessage('เลือก Franky ที่จะโจมตี (คลิกที่ตัวศัตรู)');
+  setMessage(`${hero.name}: เลือก Franky ที่จะโจมตี (คลิกที่ตัวศัตรู)`);
   return new Promise((resolve) => {
     const pick = (e) => {
       pendingAuto = null;
@@ -556,10 +687,15 @@ function waitForTarget() {
 const SPRITE_BOUNDS = {
   // ATTACK is a 2048x2048 canvas (visible x 363-1377) drawn through .frame-attack's scale(1.115)
   // about the box's centre line (style.css) - these are the edges AFTER that scale, in 2048 units
-  [P_IMG('ATTACK')]: { width: 2048, left: 287, right: 1418 },
-  [P_IMG('POWER-1')]: { width: 550, left: 114, right: 431 },
-  [P_IMG('POWER-3')]: { width: 550, left: 33, right: 510 },
-  [P_IMG('IDLE-1')]: { width: 550, left: 170, right: 380 },
+  [NAMU_IMG('ATTACK')]: { width: 2048, left: 287, right: 1418 },
+  [NAMU_IMG('POWER-1')]: { width: 550, left: 114, right: 431 },
+  [NAMU_IMG('POWER-3')]: { width: 550, left: 33, right: 510 },
+  [NAMU_IMG('IDLE-1')]: { width: 550, left: 170, right: 380 },
+  // Kiera's 2048x2424 canvas; IDLE-1 is her body (cape edge to forward hand), leaving out the staff
+  // tip that pokes out either side, so enemies close in on her and not on thin air
+  [KIERA_IMG('IDLE-1')]: { width: 2048, left: 400, right: 1345 },
+  [KIERA_IMG('ATTACK')]: { width: 2048, left: 207, right: 1808 },
+  [KIERA_IMG('POWER-1')]: { width: 2048, left: 295, right: 2039 },
   [E_IMG('ATTACK')]: { width: 550, left: 63, right: 494 },
   [E_IMG('IDLE-1')]: { width: 550, left: 153, right: 396 },
   // Eye Flyer's canvas is 2048x2048 (vs. the 550x550 Franky/player canvases), measured the same way
@@ -648,13 +784,12 @@ async function advance(fighterEl, dx, dy, speed = RUN_SPEED) {
   await moveTo(fighterEl, dx, dy, moveMs(Math.hypot(dx - cur.dx, dy - cur.dy), speed));
 }
 
-// launches the wave-ultimate fireball from Amnuay's hand to Franky, fast, flickering between
+// launches the wave-ultimate fireball from a hero's hand / staff head to its target, fast, flickering between
 // its two fire frames, using the same real-pixel-edge measurement as the melee approach.
 const FIREBALL_FRAMES = ['Image/Effect/Maeries/BALL FIRE/FIREBALL-1.png', 'Image/Effect/Maeries/BALL FIRE/FIREBALL-2.png'];
-const FIREBALL_LAUNCH_BOTTOM = 240; // matches .fireball-fx bottom: Amnuay's hand height
 const FIREBALL_WRAP_H = 113;        // matches .fireball-wrap's height
 
-// charges a glow at Amnuay's outstretched hand before the wave ultimate fires: it grows in place
+// charges a glow at Namu's outstretched hand before the wave ultimate fires: it grows in place
 // over FIREBALL_CHARGE_MS, and only once it's grown to size does flyFireball below launch the shot.
 // Two overlapping layers (a soft outer halo + a tighter bright core, like the fireball's own
 // glow/core pair) scale up concentrically about the already-centred point, with the core
@@ -662,16 +797,24 @@ const FIREBALL_WRAP_H = 113;        // matches .fireball-wrap's height
 // single flat circle.
 const FIREBALL_CHARGE_MS = 550;
 const FIREBALL_CHARGE_HALF = 75; // half of .fireball-charge's fixed 150px width/height
-// the fingertips in the POWER-1 pose sit above FIREBALL_LAUNCH_BOTTOM (that constant is tuned for
-// the fireball sprite's own bottom edge, not the hand), so the charge glow needs this extra lift
-// to centre on them instead of on the heel of the hand.
+// the fireball sprite's own bottom edge sits this far below the charge glow's centre (the hand /
+// staff head), so the ball comes out of the glow
 const FIREBALL_CHARGE_HAND_LIFT = 67;
-async function chargeFireballGlow() {
-  const playerRect = dom.playerFighter.getBoundingClientRect();
-  const handX = toDesignX(playerRect.left + visibleEdgeFraction(P_IMG('POWER-1'), 'right') * playerRect.width);
-  await chargeGlow(handX, FIREBALL_LAUNCH_BOTTOM + FIREBALL_CHARGE_HAND_LIFT, 7);
+// the hero's cast point (hand / staff head in the POWER-1 pose), in design space
+function heroCastPoint(hero) {
+  const r = hero.el.getBoundingClientRect();
+  return {
+    x: toDesignX(r.left + hero.castPoint.x * r.width),
+    bottom: hero.slot.bottom + hero.castPoint.y * hero.box.h,
+  };
 }
-// the charge-up glow itself, centred on any design-space point (Amnuay's hand, Eye Flyer's eye),
+async function chargeFireballGlow(hero) {
+  const p = heroCastPoint(hero);
+  // a back-row hero's glow stays behind the front-row heroes (it is drawn after the heroes, so an
+  // equal z still puts it over its own caster)
+  await chargeGlow(p.x, p.bottom, hero.slot.z === HERO_BACK_Z ? HERO_BACK_Z : 7);
+}
+// the charge-up glow itself, centred on any design-space point (Namu's hand, Eye Flyer's eye),
 // drawn at the given z-index; resolves once it has grown to full size and starts fading
 async function chargeGlow(centerX, centerBottom, zIndex) {
   const charge = dom.fireballCharge;
@@ -739,15 +882,16 @@ function bombOnFighter(fighterEl, zIndex) {
   playBomb(toDesignX(r.left + r.width / 2), toDesignBottom(r.top + r.height / 2), zIndex);
 }
 
-async function flyFireball(target) {
+async function flyFireball(hero, target) {
   const wrap = dom.fireballWrap;
   const fb = dom.fireballFx;
-  const playerRect = dom.playerFighter.getBoundingClientRect();
   const enemyRect = target.el.getBoundingClientRect();
   const scale = currentScale || 1;
   const fbWidthDesign = wrap.getBoundingClientRect().width / scale || 170;
 
-  const startX = toDesignX(playerRect.left + visibleEdgeFraction(P_IMG('POWER-1'), 'right') * playerRect.width);
+  const cast = heroCastPoint(hero);
+  const startX = cast.x;
+  const launchBottom = cast.bottom - FIREBALL_CHARGE_HAND_LIFT;
   const endX = toDesignX(enemyRect.left + visibleEdgeFraction(target.img('IDLE-1'), 'left') * enemyRect.width);
 
   const launchX = startX - fbWidthDesign * 0.15; // emits just past the outstretched hands
@@ -760,6 +904,7 @@ async function flyFireball(target) {
 
   wrap.style.transition = 'none';
   wrap.style.left = `${launchX}px`;
+  wrap.style.bottom = `${launchBottom}px`;
   wrap.style.setProperty('--fx', '0px');
   wrap.style.setProperty('--fy', '0px');
   wrap.style.opacity = '1';
@@ -772,9 +917,9 @@ async function flyFireball(target) {
     fb.src = FIREBALL_FRAMES[frame];
   }, 70);
 
-  const stopZ = trackEffectZ(wrap, target); // flies behind any Franky standing in front of its path
+  const stopZ = trackEffectZ(wrap, target, hero); // flies behind any Franky standing in front of its path
   const fx = impactX - launchX;
-  const fy = FIREBALL_LAUNCH_BOTTOM - impactBottom;
+  const fy = launchBottom - impactBottom;
   // constant speed: a far target takes longer instead of the ball rushing to arrive in a fixed time
   const flyMs = moveMs(Math.hypot(fx, fy), FIREBALL_SPEED);
   wrap.style.transition = `transform ${flyMs}ms linear, opacity 0.08s linear`;
@@ -856,9 +1001,9 @@ const EYE_FLYER_EYE_Y_FRAC = 0.481; // from the box's bottom edge
 
 // BEAM ultimate: Eye Flyer freezes where it is (the caller adds .casting before its LASER-SHOOT
 // frame, which pauses its bob and keeps its hover height), a charge glow builds on its eye - the very
-// same glow, same size, that Amnuay's wave ultimate charges at his hand - and then a laser bolt
+// same glow, same size, that Namu's wave ultimate charges at his hand - and then a laser bolt
 // (BEAM-LASER.png, drawn at the same scale as Eye Flyer's own art, never rotated) shoots out of the
-// eye and travels to Amnuay. It moves at a fixed speed (px per ms), so a farther cast takes longer.
+// eye and travels to Namu. It moves at a fixed speed (px per ms), so a farther cast takes longer.
 const BEAM_SPEED = 3.5; // design-px per ms
 // BEAM-LASER.png is a 2048x2048 canvas like Eye Flyer's own frames; the laser only covers this part
 const LASER_SRC = EF_IMG('BEAM-LASER');
@@ -883,7 +1028,7 @@ function toDesignBottom(screenY) {
   return (dom.battleArea.getBoundingClientRect().bottom - screenY) / (currentScale || 1);
 }
 
-async function fireBeam(attacker, target) {
+async function fireBeam(attacker, hero) {
   const laser = dom.beamLaserFx;
   const art = laser.firstElementChild; // carries the image
   // the eye, measured off the sprite as it is actually drawn right now (bob/lift included - both are
@@ -903,13 +1048,13 @@ async function fireBeam(attacker, target) {
   art.style.backgroundPosition = `${-LASER_ART.left * k}px ${-LASER_ART.top * k}px`;
 
   // anchored on its RIGHT end: it starts with that tail end sitting on the eye, the bolt already
-  // sticking out in front of it, turned to point straight at Amnuay, and flies along that line until
+  // sticking out in front of it, turned to point straight at Namu, and flies along that line until
   // its front tip touches him
-  const targetRect = target.getBoundingClientRect();
-  const targetEdgeX = toDesignX(targetRect.left + visibleEdgeFraction(P_IMG('IDLE-1'), 'right') * targetRect.width);
-  const targetBottom = FIREBALL_LAUNCH_BOTTOM; // same chest height the fireball/lightning aim for
+  const targetRect = hero.el.getBoundingClientRect();
+  const targetEdgeX = toDesignX(targetRect.left + visibleEdgeFraction(hero.img('IDLE-1'), 'right') * targetRect.width);
+  const targetBottom = hero.slot.bottom + hero.chestFrac * hero.box.h; // the hero's chest height
   // eye -> target, in screen directions (x right, y DOWN)
-  const vx = targetEdgeX - eyeX;      // negative: Amnuay is to the left
+  const vx = targetEdgeX - eyeX;      // negative: Namu is to the left
   // a close Eye Flyer aims too steeply at his chest: flatten its dive by up to BEAM_NEAR_FLATTEN,
   // fading out with distance, and keep the shot on that flatter line (it lands a little higher on him)
   const rawDive = Math.atan2(eyeBottom - targetBottom, Math.abs(vx)); // + = aiming downwards
@@ -939,10 +1084,10 @@ async function fireBeam(attacker, target) {
   laser.style.transform = `translate(${tx}px, ${ty}px) rotate(${angleDeg}deg)`;
   await wait(flyMs);
 
-  // it has reached Amnuay: gone on impact, blowing up where its tip hit, and Eye Flyer may move again
+  // it has reached Namu: gone on impact, blowing up where its tip hit, and Eye Flyer may move again
   laser.style.transition = 'opacity 0.08s linear';
   laser.style.opacity = '0';
-  playBomb(eyeX + vx, eyeBottom - vy, Math.max(PLAYER_HOME_Z, attacker.slot.z) + 1);
+  playBomb(eyeX + vx, eyeBottom - vy, Math.max(hero.slot.z, attacker.slot.z) + 1);
   attacker.el.classList.remove('casting');
 }
 
@@ -1026,7 +1171,7 @@ const FLOAT_TILT_OUT_MS = 650;       // levels out again during the flight home
 const FLOAT_KNOCKBACK_BACK_MS = 1100; // flies home - much slower than the knock away
 function knockOut(el) {
   const floating = el.classList.contains('floating');
-  const dir = el === dom.playerFighter ? -1 : 1;
+  const dir = el.classList.contains('hero-fighter') ? -1 : 1;
   const dx = Math.round(dir * el.offsetWidth * (floating ? FLOAT_KNOCKBACK_FRAC : KNOCKBACK_FRAC));
   const dy = floating ? -Math.round(el.offsetHeight * FLOAT_KNOCKBACK_UP_FRAC) : 0; // - is up on screen
   el.style.setProperty('--kb-ms', `${floating ? FLOAT_KNOCKBACK_OUT_MS : KNOCKBACK_OUT_MS}ms`);
@@ -1048,9 +1193,12 @@ const FATAL_DEAD_SWAP_MS = 320;
 const FATAL_HOP_MS = FATAL_HOP_RISE_MS + FATAL_HOP_FALL_MS;
 const FATAL_HOP_APEX_AT = FATAL_HOP_RISE_MS / FATAL_HOP_MS; // where the fall starts
 async function fatalSlide(el, sprite) {
-  const dir = el === dom.playerFighter ? -1 : 1;
+  const isHero = el.classList.contains('hero-fighter');
+  const dir = isHero ? -1 : 1;
   const x0 = parseFloat(el.style.translate) || 0; // normally 0 - it starts from where it stands
-  const x1 = Math.round(x0 + dir * FATAL_HOP_BACK_PX);
+  let x1 = Math.round(x0 + dir * FATAL_HOP_BACK_PX);
+  // a hero standing far left (back row) stops at the screen's left edge instead of leaving it
+  if (isHero) x1 = Math.max(x1, -Math.round(el.offsetLeft + el.offsetWidth * 0.08));
   const timing = { duration: FATAL_HOP_MS, fill: 'forwards' };
   const push = el.animate([
     { translate: `${x0}px 0px`, easing: 'cubic-bezier(.25,.6,.4,1)' },
@@ -1161,9 +1309,9 @@ const EYEFLYER_DODGE_DX = 135;      // backwards: the old 90px + 50%
 const EYEFLYER_DODGE_UP_MULT = 2;
 const EYEFLYER_DODGE_OUT_MS = 180;  // quick dart away
 const EYEFLYER_DODGE_BACK_MS = 750; // then a slow drift back
-// it should already be clear of the spot this long before Amnuay's run-in reaches it
+// it should already be clear of the spot this long before Namu's run-in reaches it
 const EYEFLYER_DODGE_LEAD_MS = 60;
-// split in two so the dart away can start DURING Amnuay's run-in (it reads the incoming blow and is
+// split in two so the dart away can start DURING Namu's run-in (it reads the incoming blow and is
 // gone before he arrives), and the drift back only after his swing has hit empty air.
 // Always the same fixed distance, so fixed durations already give a consistent speed here.
 async function dodgeOut(el) {
@@ -1198,42 +1346,43 @@ function computeUltimateDamage(attackerAtk, attackerLevel, defenderLevel, mult) 
 }
 
 // ---------- one side's attack sequence ----------
-// after a melee strike lands (or whiffs), Amnuay keeps his strike pose this long before running home
+// after a melee strike lands (or whiffs), the hero keeps its strike pose this long before running home
 const PLAYER_STRIKE_HOLD_MS = 300;
-async function performPlayerAttack(card, move, target) {
-  stopIdle(playerActor);
+async function performPlayerAttack(hero, card, move, target) {
+  stopIdle(hero);
   stopIdle(target); // the defender's sprite is under manual control too
-  // Amnuay runs BEHIND every Franky he passes (e.g. behind B on the way to D or F) and is
-  // drawn just in front of the Franky he is hitting
-  const stopZ = trackPlayerZ(target);
   const isUltimate = move && move.type === 'ultimate';
+  const kind = isUltimate ? move.power.kind : null;
   // ranged ultimates (wave / lightning) fire from a standstill, no windup/approach
-  const stationary = isUltimate && (move.power.key === 'POWER-1' || move.power.key === 'POWER-2');
-  // the charge ultimate (dash) uses only its own pose, no ATTACK windup, and moves fast
-  const isDash = isUltimate && move.power.key === 'POWER-3';
+  const stationary = kind === 'wave' || kind === 'lightning';
+  // a running hero goes BEHIND every Franky it passes (e.g. behind B on the way to D or F) and is
+  // drawn just in front of the Franky it is hitting; standing still it keeps its own row's depth
+  const stopZ = stationary ? () => {} : trackPlayerZ(hero, target);
+  // the charge ultimate (dash) uses only its own pose, no run-in windup, and moves fast
+  const isDash = kind === 'dash';
   // the wave ultimate throws an actual fireball projectile instead of a generic impact beat
-  const isFireball = isUltimate && move.power.key === 'POWER-1';
+  const isFireball = kind === 'wave';
   // the lightning ultimate cracks a bolt down onto the target instead of a generic impact beat
-  const isLightning = isUltimate && move.power.key === 'POWER-2';
+  const isLightning = kind === 'lightning';
   const moveSpeed = isDash ? DASH_SPEED : RUN_SPEED;
   // a normal hit's outcome is rolled up front: a kind with no guard pose (Eye Flyer) that is going
-  // to avoid it has to start dodging while Amnuay is still running in, not after the swing lands
+  // to avoid it has to start dodging while the hero is still running in, not after the swing lands
   const normalRoll = isUltimate ? null
-    : computeNormalDamage(card.atk, state.player.level, move.enemyDef, state.enemy.level);
+    : computeNormalDamage(card.atk, hero.level, move.enemyDef, state.enemy.level);
   const willDodge = !!normalRoll && normalRoll.defended && !ENEMY_KINDS[target.kind].hasGuardPose;
   let dodgeOutDone = Promise.resolve();
 
   if (!stationary) {
-    const moverFrame = isDash ? move.power.key : 'ATTACK';
-    setPlayerSprite(moverFrame);
+    const moverFrame = isDash ? movePose(move.power) : hero.runFrame;
+    hero.setSprite(moverFrame);
     // run all the way to this Franky's real spot: horizontally into its body, vertically to its row
     const dx = computeApproachDx(
-      dom.playerFighter, target.el, true,
-      P_IMG(moverFrame), target.img('IDLE-1')
+      hero.el, target.el, true,
+      hero.img(moverFrame), target.img('IDLE-1')
     );
-    const dy = computeApproachDy(dom.playerFighter, target.el);
+    const dy = computeApproachDy(hero.el, target.el);
     if (willDodge) {
-      // time the dart away to finish just before Amnuay arrives at the spot it was hovering in
+      // time the dart away to finish just before the hero arrives at the spot it was hovering in
       const approachMs = moveMs(Math.hypot(dx, dy), moveSpeed);
       startIdle(target);
       dodgeOutDone = (async () => {
@@ -1241,30 +1390,30 @@ async function performPlayerAttack(card, move, target) {
         await dodgeOut(target.el);
       })();
     }
-    await advance(dom.playerFighter, dx, dy, moveSpeed);
+    await advance(hero.el, dx, dy, moveSpeed);
   }
 
   let damage, defended, animName;
   if (isUltimate) {
-    setPlayerSprite(move.power.key);
-    damage = computeUltimateDamage(card.atk, state.player.level, state.enemy.level, move.power.mult);
+    hero.setSprite(movePose(move.power));
+    damage = computeUltimateDamage(card.atk, hero.level, state.enemy.level, move.power.mult);
     defended = false;
     animName = 'ATTACKED';
-    state.player.be = clamp(state.player.be - move.power.cost, 0, state.player.maxBe);
-    setMessage(`Amnuay ใช้ท่าไม้ตาย "${move.power.label}" ใส่ ${target.name}! โจมตี ${damage} แรง`);
+    hero.be = clamp(hero.be - move.power.cost, 0, hero.maxBe);
+    renderBars();
+    setMessage(`${hero.name} ใช้ท่าไม้ตาย "${move.power.label}" ใส่ ${target.name}! โจมตี ${damage} แรง`);
   } else {
-    const normalFrame = Math.random() < 0.5 ? 'PUNCH' : 'KICK';
-    setPlayerSprite(normalFrame);
+    hero.setSprite(hero.normalFrames[rand(0, hero.normalFrames.length - 1)]);
     const r = normalRoll;
     damage = r.damage; defended = r.defended;
     // Eye Flyer has no dedicated guard/dodge frame - a miss just leaves it floating in its own idle
     animName = defended ? (ENEMY_KINDS[target.kind].hasGuardPose ? 'GUARD' : null) : 'ATTACKED';
-    setMessage(defended ? `${target.name} ป้องกันได้! ไม่เสียพลัง` : `Amnuay โจมตีโดน! ${target.name} เสียพลัง ${damage}`);
+    setMessage(defended ? `${target.name} ป้องกันได้! ไม่เสียพลัง` : `${hero.name} โจมตีโดน! ${target.name} เสียพลัง ${damage}`);
   }
 
   if (isFireball) {
-    await chargeFireballGlow(); // glow builds at Amnuay's hand first; the shot fires only once it's grown
-    await flyFireball(target); // the fireball's flight *is* the travel/impact beat for this move
+    await chargeFireballGlow(hero); // glow builds at the hand/staff first; the shot fires once it's grown
+    await flyFireball(hero, target); // the fireball's flight *is* the travel/impact beat for this move
   } else if (isLightning) {
     await strikeLightning(target); // the bolt's strike *is* the impact beat for this move
   } else {
@@ -1274,36 +1423,36 @@ async function performPlayerAttack(card, move, target) {
   target.hp = clamp(target.hp - damage, 0, target.maxHp);
   renderBars();
 
-  // Amnuay's own return-to-idle runs independently of the defender's reaction:
+  // the hero's own return-to-idle runs independently of the defender's reaction:
   // ranged ultimates (wave / lightning) linger on their pose a bit longer, everything else snaps back fast.
   const attackerHome = (async () => {
     if (stationary) {
       await wait(700);
-      setPlayerSprite('IDLE-1');
+      hero.setSprite('IDLE-1');
     } else {
-      await wait(PLAYER_STRIKE_HOLD_MS); // holds the punch/kick/dash pose a beat before heading home
-      setPlayerSprite('IDLE-1');
-      await retreat(dom.playerFighter, moveSpeed);
+      await wait(PLAYER_STRIKE_HOLD_MS); // holds the strike/dash pose a beat before heading home
+      hero.setSprite('IDLE-1');
+      await retreat(hero.el, moveSpeed);
     }
     stopZ();
-    dom.playerFighter.style.zIndex = String(PLAYER_HOME_Z);
-    startIdle(playerActor);
+    hero.el.style.zIndex = String(hero.slot.z);
+    startIdle(hero);
   })();
 
   if (!animName) {
     // no dedicated guard/dodge pose for this kind - it already flew off up and to the right during
-    // Amnuay's run-in (see willDodge above); now that his swing has missed, it glides back
+    // the hero's run-in (see willDodge above); now that the swing has missed, it glides back
     await dodgeOutDone;
     await dodgeBack(target.el);
   } else {
-    // the target reacts (ATTACKED/GUARD) right away, on its own normal hold - not delayed by Amnuay's pose
+    // the target reacts (ATTACKED/GUARD) right away, on its own normal hold - not delayed by the hero's pose
     await playHitReaction(target.el, (f) => target.setSprite(f), animName, 350, target.hp <= 0);
   }
   await attackerHome;
 
   if (target.hp <= 0) {
     killEnemy(target);
-    return true; // this Franky is down; player already back to idle
+    return true; // this Franky is down; the hero is already back to idle
   }
 
   target.setSprite('IDLE-1');
@@ -1311,17 +1460,18 @@ async function performPlayerAttack(card, move, target) {
   return false;
 }
 
-// storm ultimate: Amnuay stays put and a bolt hits every living Franky simultaneously.
+// storm ultimate: the hero stays put and a bolt hits every living Franky simultaneously.
 // Returns the Franky knocked out by it.
-async function performStormAttack(card, move) {
+async function performStormAttack(hero, card, move) {
   const targets = aliveEnemies();
-  stopIdle(playerActor);
+  stopIdle(hero);
   targets.forEach(stopIdle);
-  setPlayerSprite(move.power.pose);
+  hero.setSprite(movePose(move.power));
 
-  const damage = computeUltimateDamage(card.atk, state.player.level, state.enemy.level, move.power.mult);
-  state.player.be = clamp(state.player.be - move.power.cost, 0, state.player.maxBe);
-  setMessage(`Amnuay ใช้ท่าไม้ตาย "${move.power.label}"! ฟาด Franky ทั้ง ${targets.length} ตัว ตัวละ ${damage}`);
+  const damage = computeUltimateDamage(card.atk, hero.level, state.enemy.level, move.power.mult);
+  hero.be = clamp(hero.be - move.power.cost, 0, hero.maxBe);
+  renderBars();
+  setMessage(`${hero.name} ใช้ท่าไม้ตาย "${move.power.label}"! ฟาด Franky ทั้ง ${targets.length} ตัว ตัวละ ${damage}`);
 
   await strikeLightning(targets);
 
@@ -1330,8 +1480,8 @@ async function performStormAttack(card, move) {
 
   const attackerHome = (async () => {
     await wait(700); // ranged ultimate: linger on the pose like the single lightning does
-    setPlayerSprite('IDLE-1');
-    startIdle(playerActor);
+    hero.setSprite('IDLE-1');
+    startIdle(hero);
   })();
 
   await Promise.all(targets.map((t) => playHitReaction(t.el, (f) => t.setSprite(f), 'ATTACKED', 350, t.hp <= 0)));
@@ -1352,18 +1502,23 @@ async function performStormAttack(card, move) {
 
 // Layering for a Franky on the move: every frame, if its drawn pixels overlap any other Franky
 // still on the field it sits underneath them (keeping front row over back row), otherwise it is
-// lifted over Amnuay. Returns a stop function.
+// lifted over Namu. Returns a stop function.
 function visibleSpan(el) {
   const r = el.getBoundingClientRect();
   // each enemy's own body silhouette (idle frame); claws/arms/wings poking out are ignored,
   // otherwise unknown frames would count as the whole 384px box and an attacker could never be
-  // "clear" at Amnuay
+  // "clear" at Namu
   const enemy = enemies.find((e) => e.el === el);
   const src = enemy ? enemy.img('IDLE-1') : E_IMG('IDLE-1');
   return { left: r.left + visibleEdgeFraction(src, 'left') * r.width, right: r.left + visibleEdgeFraction(src, 'right') * r.width };
 }
-function trackAttackerZ(attacker) {
+// hero: the hero being attacked. Once clear of the other enemies the attacker comes up over a
+// front-row hero (Z_ATTACKER_CLEAR); going for a back-row hero it stays at that hero's own depth
+// (enemies come later in the DOM, so an equal z still draws it over its target) - under the front
+// row of heroes it passes on the way.
+function trackAttackerZ(attacker, hero) {
   const low = attacker.slot.z === Z_FRONT_ROW ? Z_FRONT_RUNNER : Z_BACK_RUNNER;
+  const clear = hero && hero.slot.z === HERO_BACK_Z ? HERO_BACK_Z : Z_ATTACKER_CLEAR;
   let running = true;
   const tick = () => {
     if (!running) return;
@@ -1373,34 +1528,43 @@ function trackAttackerZ(attacker) {
       const o = visibleSpan(e.el);
       return me.left < o.right && me.right > o.left;
     });
-    attacker.el.style.zIndex = String(passing ? low : Z_ATTACKER_CLEAR);
+    attacker.el.style.zIndex = String(passing ? low : clear);
     requestAnimationFrame(tick);
   };
   tick();
   return () => { running = false; };
 }
 
-// Same idea for Amnuay's run: while his body overlaps the Franky being hit he is drawn just in
-// front of it; while he is passing any other Franky he goes by depth (see below); elsewhere he keeps
-// the target's layer + 1 (so there is no flicker when he reaches it).
-function trackPlayerZ(target) {
+// Same idea for a hero's run: while its body overlaps the Franky being hit it is drawn just in
+// front of it; while it is passing any other Franky it goes by depth (see below); elsewhere it keeps
+// the target's layer + 1 (so there is no flicker when it reaches it).
+// A back-row hero also passes BEHIND any front-row hero it crosses on its way out.
+function heroSpan(hero) {
+  const r = hero.el.getBoundingClientRect();
+  const src = hero.img('IDLE-1');
+  return { left: r.left + visibleEdgeFraction(src, 'left') * r.width, right: r.left + visibleEdgeFraction(src, 'right') * r.width };
+}
+function trackPlayerZ(hero, target) {
   const onTarget = String(target.slot.z + 1);
-  // running to a front-row target he is at front-row depth: under the front row, over the back row;
-  // running to a back-row target he is ALWAYS over every back-row Franky and under every
+  // running to a front-row target it is at front-row depth: under the front row, over the back row;
+  // running to a back-row target it is ALWAYS over every back-row Franky and under every
   // front-row Franky (z 3, the same as onTarget for a back-row target)
   const under = String(target.slot.z === Z_FRONT_ROW ? Z_FRONT_ROW - 1 : Z_BACK_ROW + 1);
   const overlaps = (a, b) => a.left < b.right && a.right > b.left;
+  const frontMates = hero.slot.z === HERO_BACK_Z
+    ? heroes.filter((h) => h !== hero && h.slot.z === HERO_FRONT_Z) : [];
   let running = true;
   const tick = () => {
     if (!running) return;
-    const r = dom.playerFighter.getBoundingClientRect();
-    const me = { left: r.left + visibleEdgeFraction(P_IMG('IDLE-1'), 'left') * r.width, right: r.left + visibleEdgeFraction(P_IMG('IDLE-1'), 'right') * r.width };
+    const me = heroSpan(hero);
     let z = onTarget;
     if (!overlaps(me, visibleSpan(target.el))) {
       const passing = enemies.some((e) => e !== target && !e.el.classList.contains('faded') && overlaps(me, visibleSpan(e.el)));
       if (passing) z = under;
+      // judged on its whole box, not just its body: its weapon pokes out ahead of it while running
+      else if (frontMates.some((h) => overlaps(hero.el.getBoundingClientRect(), heroSpan(h)))) z = String(HERO_BACK_Z);
     }
-    dom.playerFighter.style.zIndex = z;
+    hero.el.style.zIndex = z;
     requestAnimationFrame(tick);
   };
   tick();
@@ -1411,8 +1575,11 @@ function trackPlayerZ(target) {
 // overlaps any other Franky it goes under it by depth (front-row target: under the front row but
 // over the back row; back-row target: over the back row, under the front row); on the target itself it sits right in
 // front of that Franky; in open air it is drawn over everything.
-function trackEffectZ(el, target) {
-  // same depth rule as Amnuay: aimed at the back row it flies over back-row Franky, under the front row
+// shooter: a back-row hero's shot also passes BEHIND the front-row heroes until it is clear of them
+function trackEffectZ(el, target, shooter) {
+  const frontMates = shooter && shooter.slot.z === HERO_BACK_Z
+    ? heroes.filter((h) => h !== shooter && h.slot.z === HERO_FRONT_Z) : [];
+  // same depth rule as Namu: aimed at the back row it flies over back-row Franky, under the front row
   const under = String(target.slot.z === Z_FRONT_ROW ? Z_FRONT_ROW - 1 : Z_BACK_ROW + 1);
   const overlaps = (a, b) => a.left < b.right && a.right > b.left;
   let running = true;
@@ -1430,14 +1597,15 @@ function trackEffectZ(el, target) {
     const passing = !onTarget
       && enemies.some((e) => e !== target && !e.el.classList.contains('faded') && overlaps(me, visibleSpan(e.el)));
     // on the target: at the target's own depth + 1 (a back-row hit stays behind the front row)
-    el.style.zIndex = passing ? under : (onTarget ? String(target.slot.z + 1) : '8');
+    const behindMate = !onTarget && frontMates.some((h) => overlaps(me, heroSpan(h)));
+    el.style.zIndex = passing ? under : (onTarget ? String(target.slot.z + 1) : (behindMate ? String(HERO_BACK_Z) : '8'));
     requestAnimationFrame(tick);
   };
   tick();
   return () => { running = false; }; // keeps its last layer while it fades out
 }
 
-// how deep Franky's body goes into Amnuay's visible width when it lands a claw
+// how deep Franky's body goes into Namu's visible width when it lands a claw
 const ENEMY_BODY_OVERLAP = 0.5;
 
 // Eye Flyer's two zodiac-triggered ultimates: FIRE is the same crash-in motion as its normal
@@ -1446,61 +1614,63 @@ const ENEMY_BODY_OVERLAP = 0.5;
 const EYEFLYER_FIRE_MULT = 1.35;
 const EYEFLYER_BEAM_MULT = 1.7;
 
-async function performEnemyAttack(attacker, enemyCard, playerDef, move = { type: 'normal' }) {
+// hero: the hero this enemy goes for; heroDef: the DEF on that hero's card this round
+// returns true if the hit knocks that hero out
+async function performEnemyAttack(attacker, enemyCard, hero, heroDef, move = { type: 'normal' }) {
   stopIdle(attacker);
-  stopIdle(playerActor); // player is the defender here; keep its sprite under manual control too
+  stopIdle(hero); // the hero is the defender here; keep its sprite under manual control too
 
   const kind = ENEMY_KINDS[attacker.kind];
   const isUltimate = move.type === 'ultimate';
   const isBeam = isUltimate && move.power === 'BEAM';       // ranged - Eye Flyer stays put
   const isFireAttack = isUltimate && move.power === 'FIRE'; // same crash-in motion as normal, just stronger
+  const heroSprite = (f) => hero.setSprite(f);
 
   if (isBeam) {
     // freeze in place first (bob paused, hover height kept), so the LASER-SHOOT swap below doesn't
     // drop it and the eye stays put while it charges and fires (fireBeam removes .casting)
     attacker.el.classList.add('casting');
     attacker.setSprite(kind.attackFrame); // LASER-SHOOT: holds this pose while its eye charges, then fires
-    const damage = computeUltimateDamage(enemyCard.atk, state.enemy.level, state.player.level, EYEFLYER_BEAM_MULT);
-    setMessage(`${attacker.name} ใช้ท่าไม้ตาย "ยิงลำแสง"! ยิงใส่ Amnuay แรง ${damage}`);
+    const damage = computeUltimateDamage(enemyCard.atk, state.enemy.level, hero.level, EYEFLYER_BEAM_MULT);
+    setMessage(`${attacker.name} ใช้ท่าไม้ตาย "ยิงลำแสง"! ยิงใส่ ${hero.name} แรง ${damage}`);
 
-    await fireBeam(attacker, dom.playerFighter); // the beam's own travel *is* the impact beat for this move
+    await fireBeam(attacker, hero); // the beam's own travel *is* the impact beat for this move
 
-    state.player.hp = clamp(state.player.hp - damage, 0, state.player.maxHp);
+    hero.hp = clamp(hero.hp - damage, 0, hero.maxHp);
     renderBars();
 
     const attackerHome = (async () => {
-      await wait(500); // ranged ultimate: linger on its pose a bit, like the player's own wave/lightning do
+      await wait(500); // ranged ultimate: linger on its pose a bit, like the heroes' own wave/lightning do
       attacker.setSprite('IDLE-1');
       startIdle(attacker);
     })();
 
-    await playHitReaction(dom.playerFighter, setPlayerSprite, 'ATTACKED', 350, state.player.hp <= 0);
+    await playHitReaction(hero.el, heroSprite, 'ATTACKED', 350, hero.hp <= 0);
     await attackerHome;
 
-    if (state.player.hp <= 0) {
-      setPlayerSprite('DEAD');
-      dom.playerFighter.classList.add('dead');
+    if (hero.hp <= 0) {
+      killHero(hero);
       return true;
     }
-    setPlayerSprite('IDLE-1');
-    startIdle(playerActor);
+    hero.setSprite('IDLE-1');
+    startIdle(hero);
     return false;
   }
 
-  // normal attack, and the FIRE ultimate: both crash straight into Amnuay, just with a different
+  // normal attack, and the FIRE ultimate: both crash straight into the hero, just with a different
   // pose and (for the ultimate) stronger, guard-proof damage
-  const stopZ = trackAttackerZ(attacker); // behind the other enemies while passing them, over Amnuay once clear
+  const stopZ = trackAttackerZ(attacker, hero); // behind the other enemies while passing them, over the hero once clear
   const moveFrame = isFireAttack ? 'FIRE ATTACK' : kind.attackFrame;
   attacker.setSprite(moveFrame);
   // constant speed either way (see RUN_SPEED/DASH_SPEED): a flying drone just has a faster one
   const moveSpeed = attacker.fastMove ? EYEFLYER_SPEED : RUN_SPEED;
   // measured from the attacker's own BODY (idle silhouette), not its attack frame's reach: it has
-  // to walk right into Amnuay and visibly cover him on the hit
+  // to walk right into the hero and visibly cover it on the hit
   const enemyDx = computeApproachDx(
-    attacker.el, dom.playerFighter, false,
-    attacker.img('IDLE-1'), P_IMG('IDLE-1'), ENEMY_BODY_OVERLAP
+    attacker.el, hero.el, false,
+    attacker.img('IDLE-1'), hero.img('IDLE-1'), ENEMY_BODY_OVERLAP
   );
-  const enemyDy = computeApproachDy(attacker.el, dom.playerFighter);
+  const enemyDy = computeApproachDy(attacker.el, hero.el);
   await advance(attacker.el, enemyDx, enemyDy, moveSpeed);
 
   // Franky swaps to its dedicated claw frame on impact; Eye Flyer only has the one frame, so it keeps it
@@ -1508,17 +1678,17 @@ async function performEnemyAttack(attacker, enemyCard, playerDef, move = { type:
 
   let damage, defended;
   if (isFireAttack) {
-    damage = computeUltimateDamage(enemyCard.atk, state.enemy.level, state.player.level, EYEFLYER_FIRE_MULT);
+    damage = computeUltimateDamage(enemyCard.atk, state.enemy.level, hero.level, EYEFLYER_FIRE_MULT);
     defended = false;
-    setMessage(`${attacker.name} ใช้ท่าไม้ตาย "พุ่งชนเพลิง"! โจมตีโดน Amnuay เสียพลัง ${damage}`);
+    setMessage(`${attacker.name} ใช้ท่าไม้ตาย "พุ่งชนเพลิง"! โจมตีโดน ${hero.name} เสียพลัง ${damage}`);
   } else {
-    const r = computeNormalDamage(enemyCard.atk, state.enemy.level, playerDef, state.player.level);
+    const r = computeNormalDamage(enemyCard.atk, state.enemy.level, heroDef, hero.level);
     damage = r.damage; defended = r.defended;
-    setMessage(defended ? `Amnuay ป้องกันการโจมตีของ ${attacker.name} ได้!` : `${attacker.name} โจมตีโดน! Amnuay เสียพลัง ${damage}`);
+    setMessage(defended ? `${hero.name} ป้องกันการโจมตีของ ${attacker.name} ได้!` : `${attacker.name} โจมตีโดน! ${hero.name} เสียพลัง ${damage}`);
   }
   await wait(120);
 
-  state.player.hp = clamp(state.player.hp - damage, 0, state.player.maxHp);
+  hero.hp = clamp(hero.hp - damage, 0, hero.maxHp);
   renderBars();
 
   // attacker snaps back to idle right away; the defender holds its reaction pose on its own clock
@@ -1531,21 +1701,20 @@ async function performEnemyAttack(attacker, enemyCard, playerDef, move = { type:
   })();
 
   const animName = defended ? 'GUARD' : 'ATTACKED';
-  await playHitReaction(dom.playerFighter, setPlayerSprite, animName, 350, state.player.hp <= 0);
+  await playHitReaction(hero.el, heroSprite, animName, 350, hero.hp <= 0);
   await attackerHome;
 
-  if (state.player.hp <= 0) {
-    setPlayerSprite('DEAD');
-    dom.playerFighter.classList.add('dead');
-    return true; // player defeated; enemy already back to idle
+  if (hero.hp <= 0) {
+    killHero(hero);
+    return true; // hero defeated; enemy already back to idle
   }
 
-  setPlayerSprite('IDLE-1');
-  startIdle(playerActor);
+  hero.setSprite('IDLE-1');
+  startIdle(hero);
   return false;
 }
 
-// ---------- reveal enemy card ----------
+// ---------- reveal cards ----------
 // once a card is picked, all 6 hand cards close back face-down for the rest of the fight
 function closeAllHandCards() {
   [...dom.cardRow.children].forEach((outer) => {
@@ -1556,18 +1725,23 @@ function closeAllHandCards() {
   });
 }
 
-// shows each side's chosen card right under that character's own stat panel;
-// the enemy slot shows whichever Franky is acting right now, captioned with its name
-const miniCard = (card) => `
-  <div class="reveal-card-mini">
+// shows each side's chosen card right under that side's own stat panel: every hero's card,
+// captioned with its name; the enemy slot shows whichever enemy is acting right now
+const miniCard = (card, width) => `
+  <div class="reveal-card-mini"${width ? ` style="width:${width}px;height:${Math.round(width * 219 / 150)}px"` : ''}>
     <img class="card-layer" src="${C_IMG('CARD')}">
     <img class="card-layer" src="${C_IMG(card.zodiac)}">
     <img class="card-layer" src="${numTopSrc(card.atk)}">
     <img class="card-layer" src="${numBotSrc(card.def)}">
   </div>`;
-function renderPlayerReveal(playerCard) {
-  closeAllHandCards();
-  dom.playerRevealSlot.innerHTML = miniCard(playerCard);
+function renderPlayerReveal(picks) {
+  // up to 3 cards fit the panel's width at 130px; a full party of 4 gets slightly smaller ones
+  const w = picks.length <= 3 ? 130 : 110;
+  dom.playerRevealSlot.innerHTML = picks.map((p) => `
+    <div class="reveal-wrap hero-reveal">
+      <div class="reveal-caption">${p.hero.name}</div>
+      ${miniCard(p.card, w)}
+    </div>`).join('');
 }
 function renderEnemyReveal(enemy, card) {
   dom.enemyRevealSlot.innerHTML = `
@@ -1582,16 +1756,17 @@ function clearRevealSlots() {
 }
 
 // ---------- round orchestration ----------
-// Every living Franky draws its own card and attacks Amnuay this round, not just the target.
-// Turn order is by card DEF, highest first (ties broken randomly); Amnuay's single attack
-// lands on his chosen target when his turn in that order comes up.
-// target is null for the storm ultimate (it hits everyone). Returns { playerDown, downed: [Franky...] }
-async function resolveRound(playerCard, move, target) {
-  const isStorm = !!(move.power && move.power.aoe);
-  renderPlayerReveal(playerCard);
+// Every living hero has picked a card (+ ultimate + target); every living enemy draws its own card
+// and attacks a random living hero this round. Turn order is by card DEF, highest first (ties broken
+// randomly), heroes and enemies mixed together.
+// picks: [{ hero, card, move, target }] (target is null for the storm ultimate - it hits everyone)
+// Returns { partyDown, downed: [enemies knocked out] }
+async function resolveRound(picks) {
+  closeAllHandCards();
+  renderPlayerReveal(picks);
 
   const turns = [
-    { who: 'player', def: playerCard.def, tie: Math.random() },
+    ...picks.map((p) => ({ who: 'hero', pick: p, def: p.card.def, tie: Math.random() })),
     ...aliveEnemies().map((e) => {
       const card = generateCard();
       e.roundCard = card;
@@ -1599,39 +1774,59 @@ async function resolveRound(playerCard, move, target) {
     }),
   ].sort((a, b) => (b.def - a.def) || (b.tie - a.tie));
 
-  const shown = target || aliveEnemies()[0];
+  const firstPick = picks.find((p) => p.target);
+  const shown = firstPick ? firstPick.target : aliveEnemies()[0];
   renderEnemyReveal(shown, shown.roundCard);
-  const order = turns.map((t) => (t.who === 'player' ? 'Amnuay' : t.who.name.replace('Franky ', ''))).join(' → ');
+  const order = turns.map((t) => (t.who === 'hero' ? t.pick.hero.name : t.who.name.replace('Franky ', ''))).join(' → ');
   setMessage(`เปิดไพ่! Franky ทุกตัวจะโจมตีด้วย\nลำดับ (DEF สูงก่อน): ${order}`);
   await wait(1800);
 
   const downed = [];
   for (const turn of turns) {
-    if (turn.who === 'player') {
-      if (isStorm) {
-        downed.push(...await performStormAttack(playerCard, move));
+    if (turn.who === 'hero') {
+      const { hero, card, move } = turn.pick;
+      if (hero.hp <= 0) continue;              // knocked out earlier this round, loses its turn
+      if (aliveEnemies().length === 0) break;  // nothing left to hit
+      if (move.power && move.power.aoe) {
+        downed.push(...await performStormAttack(hero, card, move));
       } else {
+        let target = turn.pick.target;
+        // its chosen enemy already fell earlier this round: it goes for another living one instead
+        if (!target || target.hp <= 0) {
+          const alive = aliveEnemies();
+          target = alive[rand(0, alive.length - 1)];
+        }
+        currentTarget = target;
+        renderBars();
         renderEnemyReveal(target, target.roundCard);
-        if (await performPlayerAttack(playerCard, { ...move, enemyDef: target.roundCard.def }, target)) downed.push(target);
+        if (await performPlayerAttack(hero, card, { ...move, enemyDef: target.roundCard.def }, target)) downed.push(target);
       }
     } else {
       const enemy = turn.who;
       if (enemy.hp <= 0) continue; // knocked out earlier this round, loses its turn
+      const living = aliveHeroes();
+      if (living.length === 0) break;
+      const hero = living[rand(0, living.length - 1)]; // each enemy goes for a random living hero
+      const heroPick = picks.find((p) => p.hero === hero);
       renderEnemyReveal(enemy, turn.card);
       // a zodiac-matching card (e.g. Eye Flyer's own CAPRICORN) unlocks a random pick among that
-      // kind's own ultimates, the same way the player's SAGITTARIUS card unlocks POWER_MOVES
+      // kind's own ultimates, the same way a hero's own zodiac card unlocks its ultimates
       const enemyKind = ENEMY_KINDS[enemy.kind];
       let enemyMove = { type: 'normal' };
       const zodiacMatch = enemyKind.zodiac && turn.card.zodiac === enemyKind.zodiac;
       if ((zodiacMatch || DEBUG_ENEMY_ALWAYS_ULTIMATE) && enemyKind.ultimates.length) {
         enemyMove = { type: 'ultimate', power: enemyKind.ultimates[rand(0, enemyKind.ultimates.length - 1)] };
       }
-      const playerDown = await performEnemyAttack(enemy, turn.card, playerCard.def, enemyMove);
-      if (playerDown) return { playerDown: true, downed };
+      const heroDown = await performEnemyAttack(enemy, turn.card, hero, heroPick.card.def, enemyMove);
+      if (heroDown) {
+        if (aliveHeroes().length === 0) return { partyDown: true, downed };
+        setMessage(`${hero.name} สิ้นสติ!`);
+        await wait(900);
+      }
     }
     await wait(250);
   }
-  return { playerDown: false, downed };
+  return { partyDown: aliveHeroes().length === 0, downed };
 }
 
 // ---------- main game loop ----------
@@ -1644,54 +1839,73 @@ async function showEncounter() {
   dom.encounterBanner.classList.remove('show');
 }
 
+// one hero's choices for this round: a card, then (on its own zodiac, BE allowing) an ultimate,
+// then a target (skipped for the storm ultimate, which hits everyone)
+async function chooseHeroAction(hero, first) {
+  setActiveHero(hero);
+  if (!first) {
+    // the previous hero's hand closes back face-down before this hero's hand is dealt
+    closeAllHandCards();
+    await wait(450);
+  }
+  setMessage(`${hero.name}: เลือกไพ่เพื่อโจมตี!`);
+  const hand = generateHand(6);
+
+  showAutoBtn(true);
+  const handPicked = renderPlayerHand(hand);
+  pendingAuto = autoPickCard;
+  if (autoPlay) scheduleAuto(900);
+  const card = await handPicked;
+  pendingAuto = null;
+
+  let move = { type: 'normal' };
+  if (card.zodiac === hero.zodiac) {
+    const cheapest = Math.min(...hero.moves.map((m) => m.cost));
+    if (hero.be < cheapest) {
+      setMessage(`ไพ่ตรงราศี ${hero.zodiac} แต่ BE ของ ${hero.name} ไม่พอ! ใช้โจมตีปกติแทน`);
+      await wait(1200);
+    } else {
+      const power = await waitForUltimateChoice(hero);
+      move = { type: 'ultimate', power };
+    }
+  }
+
+  const isStorm = !!(move.power && move.power.aoe);
+  const target = isStorm ? null : await waitForTarget(hero);
+  if (target) currentTarget = target;
+  renderBars();
+  return { hero, card, move, target };
+}
+
 async function battleLoop() {
   while (true) {
     clearRevealSlots();
-    setMessage('เลือกไพ่เพื่อโจมตี!');
-    const hand = generateHand(6);
-
-    showAutoBtn(true);
-    const handPicked = renderPlayerHand(hand);
-    pendingAuto = autoPickCard;
-    if (autoPlay) scheduleAuto(900);
-    const chosen = await handPicked;
-    pendingAuto = null;
-
-    let move = { type: 'normal' };
-    if (chosen.zodiac === PLAYER_ZODIAC) {
-      if (state.player.be < POWER_MOVES[0].cost) {
-        setMessage('ไพ่ตรงราศี SAGITTARIUS แต่ BE ไม่พอ! ใช้โจมตีปกติแทน');
-        await wait(1200);
-      } else {
-        const power = await waitForUltimateChoice();
-        move = { type: 'ultimate', power };
-      }
+    const picks = [];
+    const party = aliveHeroes();
+    for (let i = 0; i < party.length; i++) {
+      picks.push(await chooseHeroAction(party[i], i === 0));
+      renderPlayerReveal(picks); // each hero's chosen card shows under the panel as it is picked
     }
+    setActiveHero(null);
 
-    // the storm ultimate hits everyone, so there is no single target to pick
-    const isStorm = !!(move.power && move.power.aoe);
-    const target = isStorm ? null : await waitForTarget();
-    if (target) currentTarget = target;
-    renderBars();
-
-    const { playerDown, downed } = await resolveRound(chosen, move, target);
+    const { partyDown, downed } = await resolveRound(picks);
 
     if (currentTarget.hp <= 0 && aliveEnemies().length > 0) currentTarget = aliveEnemies()[0];
-    if (downed.length && !playerDown && aliveEnemies().length > 0) {
+    if (downed.length && !partyDown && aliveEnemies().length > 0) {
       setMessage(`${downed.map((e) => e.name).join(', ')} พ่ายแพ้! เหลือศัตรูอีก ${aliveEnemies().length} ตัว`);
       await wait(1100);
     }
     renderBars();
 
     const won = aliveEnemies().length === 0;
-    if (playerDown || won) {
+    if (partyDown || won) {
       await wait(500);
       clearRevealSlots();
       // the game is over: auto-play always switches off; the player has to turn it on again next game
       autoPlay = false;
       pendingAuto = null;
       showAutoBtn(false);
-      setMessage(won ? 'คุณชนะ! Franky ทั้งหมดพ่ายแพ้' : 'คุณแพ้! Amnuay สิ้นสติ');
+      setMessage(won ? 'คุณชนะ! Franky ทั้งหมดพ่ายแพ้' : 'คุณแพ้! ทีมของเราสิ้นสติทั้งหมด');
       showChoices([{
         label: 'เริ่มใหม่',
         onClick: () => { clearChoices(); resetGame(); },
@@ -1704,22 +1918,13 @@ async function battleLoop() {
 }
 
 function resetGame() {
-  state.player.hp = state.player.maxHp;
-  state.player.be = state.player.maxBe;
-  dom.playerFighter.classList.remove('dead');
-  dom.playerFighter.style.zIndex = String(PLAYER_HOME_Z);
-  dom.playerFighter.style.setProperty('--dx', '0px');
-  dom.playerFighter.style.setProperty('--dy', '0px');
-  // a fatal hit leaves him at his knocked-back spot - snap home for the new game
-  dom.playerFighter.style.setProperty('--kb-ms', '0ms');
-  dom.playerFighter.style.translate = '0px 0px';
-  setPlayerSprite('IDLE-1');
   dom.cardRow.innerHTML = '';
   clearRevealSlots();
-  runGame();
+  runGame(); // rebuilds the party (full HP/BE, back home, alive) and a fresh enemy squad
 }
 
 async function runGame() {
+  buildHeroes();
   buildEnemies();
   renderBars();
   startAllIdle();

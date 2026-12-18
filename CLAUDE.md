@@ -12,9 +12,9 @@ Zodiac Fighter: a browser card-battle prototype written in plain HTML, CSS and J
   - `const` helpers like `wait` cannot be replaced.
   - `buildEnemies()` rolls a random squad size, so reload the page until `enemies.length` matches what the test needs.
 - **In-game debug keys:**
-  - `+` / `-` changes the player level.
+  - `+` / `-` changes every hero's level.
   - Ctrl `+` / `-` changes the shared Franky level by ±5.
-  - `B` fills BE.
+  - `B` fills every hero's BE.
 
 All UI text is Thai. Keep new player-facing strings in Thai.
 
@@ -25,13 +25,14 @@ Everything is laid out in px on a 1920×1080 `#gameRoot`, which `fitGameRoot()` 
 
 ### Game flow
 The game flow is async and promise-driven:
-- `runGame()` → `buildEnemies()` → `showEncounter()` → `battleLoop()`.
-- Each round in `battleLoop`:
-  1. Pick a card with `renderPlayerHand`.
-  2. If the card is the player's zodiac (`PLAYER_ZODIAC`) and BE allows, choose an ultimate with `waitForUltimateChoice` from `POWER_MOVES`.
+- `runGame()` → `buildHeroes()` → `buildEnemies()` → `showEncounter()` → `battleLoop()`.
+- Each round in `battleLoop`, every living hero in turn runs `chooseHeroAction`:
+  1. Pick a card with `renderPlayerHand` (the hand is re-dealt for each hero).
+  2. If the card is that hero's own zodiac (`hero.zodiac`) and BE allows, choose an ultimate with `waitForUltimateChoice` from `hero.moves`.
   3. Pick a target with `waitForTarget`. This is skipped for the `aoe` storm move.
-  4. Call `resolveRound()`.
-- `resolveRound` reveals every living Franky's card. It then runs one turn per actor (the player plus every living Franky), ordered by card DEF descending with random tie-breaks.
+  Then `resolveRound(picks)` runs.
+- `resolveRound` reveals every living Franky's card. It then runs one turn per actor (every living hero plus every living Franky), ordered by card DEF descending with random tie-breaks. Each enemy attacks a random living hero; a hero whose chosen target already fell attacks another living enemy.
+- The game is lost only when every hero is down.
 - Every user choice is a Promise resolved by a button or a click.
 
 ### Auto-play
@@ -40,8 +41,14 @@ Each choice point sets `pendingAuto` to a function that makes that choice random
 - `battleLoop` switches auto-play off at game over.
 - During the ultimate choice the button is hidden so the message box fits.
 
+### Party (heroes)
+- `HERO_DEFS` defines each hero: image folder (`Image/Character/<Name>/`), `zodiac`, ultimate list (`NAMU_MOVES`, `KIERA_MOVES`), sprite `box` size, `castPoint` (wave glow spot in the POWER-1 pose), `chestFrac` (where enemy beams aim), `runFrame` and `normalFrames`.
+- `PARTY` lists who fights (max `PARTY_MAX` = 4); `buildHeroes()` places them on `HERO_SLOTS` and builds one panel row each (`buildPartyPanel`).
+- Namu: SAGITTARIUS, normal hit PUNCH/KICK, ultimates dash/wave/lightning/storm. Kiera: VIRGO, normal hit = run in (ATTACK) then strike in POWER-1, ultimates wave (POWER-1) and lightning (POWER-2).
+- Move `kind` (`dash` / `wave` / `lightning` / `storm`) decides how an ultimate plays out, not its frame key.
+
 ### Actors
-`playerActor` and each entry of `enemies` share a shape: `{ el, setSprite, idleTimer, idleFrame }`, which is used by `startIdle` and `stopIdle`. Each Franky also carries `name`, `hp`, `slot` (`{left, bottom, z}`), `hitZone` (the only clickable part; `.enemy-fighter` itself is `pointer-events: none`) and a mini HP bar.
+Each entry of `heroes` and of `enemies` share a shape: `{ el, setSprite, idleTimer, idleFrame }`, which is used by `startIdle` and `stopIdle`. Each Franky also carries `name`, `hp`, `slot` (`{left, bottom, z}`), `hitZone` (the only clickable part; `.enemy-fighter` itself is `pointer-events: none`) and a mini HP bar.
 - Dead Franky get the `dead` class immediately.
 - They get `faded` after `ENEMY_CORPSE_MS`.
 - `aliveEnemies()` filters on `hp > 0`.
@@ -60,18 +67,19 @@ Each choice point sets `pendingAuto` to a function that makes that choice random
 - If you add sprite frames that are used for distance math, measure them and add them to `SPRITE_BOUNDS`. Unknown frames fall back to the full box.
 
 ### Depth layering
-This part is easy to break. The static stack is back row `Z_BACK_ROW` 2, then player `PLAYER_HOME_Z` 4, then front row `Z_FRONT_ROW` 6. Effects use z 8 and above.
+This part is easy to break. The static stack is enemy back row `Z_BACK_ROW` 2, hero back row `HERO_BACK_Z` 3, hero front row `HERO_FRONT_Z` (= `PLAYER_HOME_Z`) 4, then enemy front row `Z_FRONT_ROW` 6. Effects use z 8 and above. Enemies and effects come after the heroes in the DOM, so at an equal z they draw on top.
 
 While something moves, a `requestAnimationFrame` tracker recomputes its z-index every frame from horizontal overlap with each Franky's body span (`visibleSpan`, based on the idle silhouette):
 - `trackAttackerZ`, for a Franky running at the player:
   - A front-row runner passes behind its row-mates.
   - A back-row runner passes over the back row and under the front row.
-  - Once the runner is clear of every Franky, it is raised over the player.
-- `trackPlayerZ`, for the player running at a target:
+  - Once the runner is clear of every Franky, it is raised over a front-row hero; going for a back-row hero it stays at z 3, under the front-row heroes.
+- `trackPlayerZ`, for a hero running at a target (not used for ranged ultimates, which keep the hero's own z):
+  - A back-row hero passes behind front-row heroes.
   - With a front-row target, the player passes behind front-row Franky and over the back row.
   - With a back-row target, the player stays at z 3: over the whole back row, under the whole front row.
   - On the target, the player is drawn at `target.slot.z + 1`.
-- `trackEffectZ`, for the wave-ultimate fireball: it follows the same depth rules. It extrapolates one frame ahead because the fireball moves ~75px per frame.
+- `trackEffectZ`, for the wave-ultimate fireball: it follows the same depth rules, and a back-row hero's shot passes behind front-row heroes. It extrapolates one frame ahead because the fireball moves ~75px per frame.
 - Lightning bolts use `target.slot.z + 1`.
 
 These rules came from explicit user requests. Keep them when changing movement or adding effects.

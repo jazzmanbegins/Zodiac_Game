@@ -16,23 +16,8 @@
     <div class="battle-area">
       <img class="bg-img" src="Image/Environtment/BG_1.jpg" alt="background">
 
-      <!-- Player panel -->
-      <div class="panel player-panel">
-        <div class="panel-row">
-          <span class="char-name">Amnuay</span>
-          <span class="level-wrap">Lv. <span id="playerLevel" class="level-value">1</span></span>
-        </div>
-        <div class="bar-row">
-          <span class="bar-label">HP</span>
-          <div class="bar-track hp-track"><div class="bar-fill hp-fill" id="playerHpFill"></div></div>
-          <span class="bar-num" id="playerHpNum">100/100</span>
-        </div>
-        <div class="bar-row">
-          <span class="bar-label">BE</span>
-          <div class="bar-track be-track"><div class="bar-fill be-fill" id="playerBeFill"></div></div>
-          <span class="bar-num" id="playerBeNum">0/100</span>
-        </div>
-      </div>
+      <!-- Party panel: one row per hero (name, level, HP, BE), built by game.js (buildPartyPanel) -->
+      <div class="panel player-panel" id="playerPanel"></div>
 
       <!-- Enemy panel -->
       <div class="panel enemy-panel">
@@ -54,11 +39,8 @@
       <div class="encounter-banner" id="encounterBanner"></div>
 
       <!-- Fighters -->
-      <div class="fighter player-fighter" id="playerFighter">
-        <div class="sprite-wrap">
-          <img id="playerSprite" src="Image/Maries/IDLE-1.png" alt="Amnuay">
-        </div>
-      </div>
+      <!-- our party (Namu, Kiera, ... up to 4) is built here by game.js (buildHeroes) -->
+      <div id="heroLayer"></div>
 
       <!-- 6 Franky enemies are built here by game.js (buildEnemies), staggered front/back rows -->
       <div id="enemyLayer"></div>

@@ -102,6 +102,29 @@ button { font-family: inherit; }
 .bar-num { font-size: 13px; color: #e8d9ab; width: 90px; text-align: right; }
 .enemy-bar-row .bar-num { width: 90px; text-align: left; }
 
+/* party panel: one compact row per hero - name + level on the left, HP and BE bars on the right */
+.player-panel { display: flex; flex-direction: column; gap: 8px; padding: 12px 18px; }
+.hero-row {
+  display: flex; align-items: center; gap: 14px;
+  padding: 2px 8px; margin: 0 -8px;
+  border-radius: 8px;
+  transition: background 0.2s ease, opacity 0.3s ease;
+}
+/* the hero choosing its card / ultimate / target right now */
+.hero-row.active { background: rgba(212,175,55,0.22); box-shadow: inset 0 0 0 1px rgba(255,224,102,0.6); }
+.hero-row.down { opacity: 0.45; }
+.hero-id { width: 112px; display: flex; flex-direction: column; line-height: 1.15; }
+.hero-name {
+  font-size: 22px; font-weight: 700; letter-spacing: 1px;
+  color: #f7e9bd; text-shadow: 0 2px 4px rgba(0,0,0,0.6);
+}
+.hero-id .level-wrap { font-size: 15px; }
+.hero-bars { flex: 1; }
+.hero-bars .bar-row { margin-top: 3px; }
+.hero-bars .bar-row:first-child { margin-top: 0; }
+.hero-bars .bar-track { height: 14px; }
+.hero-bars .bar-num { width: 64px; }
+
 /* ---------- Encounter banner ---------- */
 .encounter-banner {
   position: absolute; left: 50%; top: 40px; transform: translateX(-50%);
@@ -119,7 +142,8 @@ button { font-family: inherit; }
   display: flex;
   pointer-events: none;
 }
-.reveal-slot-player { left: 28px; justify-content: flex-start; }
+.reveal-slot-player { left: 28px; justify-content: flex-start; gap: 8px; } /* top set by game.js, under the party panel */
+.reveal-wrap.hero-reveal { align-items: flex-start; }
 .reveal-slot-enemy { right: 28px; justify-content: flex-end; }
 .reveal-card-mini { position: relative; width: 150px; height: 219px; flex-shrink: 0; }
 .reveal-wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
@@ -143,11 +167,11 @@ button { font-family: inherit; }
      ground at the same pace no matter how far apart the two fighters stand */
   transition: transform var(--move-ms, 380ms) cubic-bezier(.35,.1,.3,1), translate var(--kb-ms, 150ms) var(--kb-ease, ease-out);
 }
-.player-fighter { left: 430px; z-index: 4; } /* PLAYER_HOME_Z in game.js */
-/* the ATTACK frame is a 2048 canvas whose figure is ~10% smaller (body 1252/2048 vs 375/550 tall) and
+/* heroes: left/bottom/size/z-index are set per party slot by game.js (buildHeroes) */
+/* Namu's ATTACK frame is a 2048 canvas whose figure is ~10% smaller (body 1252/2048 vs 375/550 tall) and
    whose feet sit higher (1651/2048 = 80.6% vs ~85.3% of the box). Scale it up about its own feet
    (x centre, y 80.6%), then drop it 4.7% of the box (~18px) so the feet land on the usual line. */
-.player-fighter.frame-attack .sprite-wrap img {
+.hero-fighter.frame-attack .sprite-wrap img {
   transform-origin: 50% 80.6%;
   transform: translateY(4.7%) scale(1.115);
 }
@@ -208,7 +232,7 @@ button { font-family: inherit; }
   filter: drop-shadow(0 10px 8px rgba(0,0,0,0.45));
 }
 
-/* ---------- Wave-ultimate charge-up glow (builds at Amnuay's hand before the shot) ----------
+/* ---------- Wave-ultimate charge-up glow (builds at Namu's hand before the shot) ----------
    left/bottom are set from JS to the hand's own point minus half this box's size, so the box's
    centre sits exactly on the hand; the two layers inside scale (no translate) about that already-
    centred point, so they stay overlapped and concentric as they each grow at their own rate. */
