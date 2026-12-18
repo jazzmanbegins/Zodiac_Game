@@ -31,6 +31,7 @@ The game flow is async and promise-driven:
   2. If the card is that hero's own zodiac (`hero.zodiac`) and BE allows, choose an ultimate with `waitForUltimateChoice` from `hero.moves`.
   3. Pick a target with `waitForTarget`. This is skipped for the `aoe` storm move.
   Then `resolveRound(picks)` runs.
+- Each round first shows the "เลือกวิธีต่อสู้!" gate (`waitForCombatMethod`). Esc/Backspace (or the ย้อนกลับ choice) backs out one step through `backHandler` / `GO_BACK`: from target select to a fresh hand for the same hero, from a hero's card pick to the previous hero's pick, and from the first hero's card pick to the gate.
 - `resolveRound` reveals every living Franky's card. It then runs one turn per actor (every living hero plus every living Franky), ordered by card DEF descending with random tie-breaks. Each enemy attacks a random living hero; a hero whose chosen target already fell attacks another living enemy.
 - The game is lost only when every hero is down.
 - Every user choice is a Promise resolved by a button or a click.

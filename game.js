@@ -539,7 +539,7 @@ function waitForIntroChoice() {
   return new Promise((resolve) => {
     showChoices([
       { label: 'ต่อสู้', onClick: () => { clearChoices(); resolve(); } },
-      { label: 'ใช้ของ', disabled: true, onClick: () => {} },
+      { label: 'ใช้ Item', disabled: true, onClick: () => {} },
       { label: 'หนี', disabled: true, onClick: () => {} },
     ]);
   });
@@ -581,15 +581,23 @@ function renderPlayerHand(hand) {
 
 function waitForUltimateChoice(hero) {
   return new Promise((resolve) => {
-    const pick = (move) => { pendingAuto = null; clearChoices(); showAutoBtn(true); resolve(move); };
+    const pick = (move) => {
+      pendingAuto = null;
+      clearChoices();
+      dom.choiceRow.classList.remove('power-grid');
+      showAutoBtn(true);
+      resolve(move);
+    };
     const opts = hero.moves.map((move) => ({
       label: `${move.label} (${move.cost} BE)`,
-      cls: 'power-opt',
       disabled: hero.be < move.cost,
       onClick: () => pick(move),
     }));
     setMessage(`${hero.name}: ท่าไม้ตาย! เลือกท่าที่จะใช้`);
-    showAutoBtn(false); // keep the box to message + up to 4 moves so the column fits
+    showAutoBtn(false); // keep the box to message + moves so the column fits
+    // two columns, scrolling once there are enough moves to need it - future-proofing against a
+    // longer move list without growing the (fixed-height) message box taller
+    dom.choiceRow.classList.add('power-grid');
     showChoices(opts);
     // auto-play: a random ultimate among the ones this hero can afford
     pendingAuto = () => {
@@ -616,6 +624,20 @@ dom.autoBtn.addEventListener('click', () => {
   autoPlay = true;
   showAutoBtn(false);
   scheduleAuto(250);
+});
+
+// ---------- backing out a step with Esc/Backspace ----------
+// one shared hook: whichever step is currently waiting on the player (card pick, or target select)
+// sets backHandler to its own undo; only one step is ever open to it at a time. Never while
+// auto-play has taken over - once it's picked for the player, there is no going back.
+const GO_BACK = Symbol('go-back');
+let backHandler = null;
+document.addEventListener('keydown', (e) => {
+  if ((e.key !== 'Escape' && e.key !== 'Backspace') || !backHandler || autoPlay) return;
+  e.preventDefault();
+  const back = backHandler;
+  backHandler = null;
+  back();
 });
 
 // auto-play's card choice (no randomness):
@@ -660,16 +682,20 @@ function autoPickCard() {
 }
 
 // ---------- target selection: click a living enemy (auto-picks when only one is left) ----------
+// clicking a target is the confirmation that this card is the one being played - so Esc/Backspace
+// here un-confirms it instead, resolving GO_BACK so the caller returns to picking a card
 function waitForTarget(hero) {
   const alive = aliveEnemies();
   if (alive.length === 1) return Promise.resolve(alive[0]);
-  setMessage(`${hero.name}: เลือก Franky ที่จะโจมตี (คลิกที่ตัวศัตรู)`);
+  setMessage(`${hero.name}: เลือกศัตรูที่จะโจมตี (คลิกที่ตัวศัตรู)`);
   return new Promise((resolve) => {
-    const pick = (e) => {
+    const stop = () => {
       pendingAuto = null;
+      backHandler = null;
+      clearChoices();
       alive.forEach((x) => { x.el.classList.remove('targetable'); x.hitZone.onclick = null; });
-      resolve(e);
     };
+    const pick = (e) => { stop(); resolve(e); };
     alive.forEach((e) => {
       e.el.classList.add('targetable');
       e.hitZone.onclick = () => pick(e);
@@ -677,6 +703,10 @@ function waitForTarget(hero) {
     // auto-play: a random living Franky
     pendingAuto = () => pick(alive[rand(0, alive.length - 1)]);
     if (autoPlay) scheduleAuto(600);
+    const goBack = () => { stop(); resolve(GO_BACK); };
+    backHandler = goBack;
+    // a clickable stand-in for the Esc/Backspace shortcut, in case the player doesn't know it
+    if (!autoPlay) showChoices([{ label: 'เลือกไพ่ใบอื่น', onClick: goBack }]);
   });
 }
 
@@ -758,7 +788,7 @@ function computeApproachDy(moverEl, targetEl) {
 // proportionally longer instead of the move visibly rushing - near and far look equally fast
 const RUN_SPEED = 1.6;       // normal run-in (player ATTACK, Franky)
 const DASH_SPEED = 3.5;      // player's dash ultimate
-const EYEFLYER_SPEED = DASH_SPEED * 0.8; // Eye Flyer's crash-in (a fast flying drone), 20% under the dash
+const EYEFLYER_SPEED = RUN_SPEED * 1.25; // Eye Flyer's crash-in (a fast flying drone) - quicker than a run, but not dash-fast
 const FIREBALL_SPEED = 3;    // player's wave-ultimate fireball
 const MIN_MOVE_MS = 60;      // floor only so a near-zero move still gets a frame or two
 
@@ -782,6 +812,22 @@ function currentOffset(fighterEl) {
 async function advance(fighterEl, dx, dy, speed = RUN_SPEED) {
   const cur = currentOffset(fighterEl);
   await moveTo(fighterEl, dx, dy, moveMs(Math.hypot(dx - cur.dx, dy - cur.dy), speed));
+}
+// how long before a run-in actually lands to swap off its ATTACK (running) pose and onto the real
+// strike frame (PUNCH/KICK/CLAW) - keeps the windup pose from holding all the way to impact
+const STRIKE_SWITCH_LEAD_MS = 150;
+// same glide as advance(), but calls strikeFn a beat before arrival instead of only once the
+// fighter has fully landed on the target's spot
+async function advanceToStrike(fighterEl, dx, dy, speed, strikeFn) {
+  const cur = currentOffset(fighterEl);
+  const totalMs = moveMs(Math.hypot(dx - cur.dx, dy - cur.dy), speed);
+  const leadMs = Math.min(STRIKE_SWITCH_LEAD_MS, totalMs);
+  fighterEl.style.setProperty('--move-ms', `${totalMs}ms`);
+  fighterEl.style.setProperty('--dx', `${dx}px`);
+  fighterEl.style.setProperty('--dy', `${dy}px`);
+  await wait(totalMs - leadMs);
+  strikeFn();
+  await wait(leadMs);
 }
 
 // launches the wave-ultimate fireball from a hero's hand / staff head to its target, fast, flickering between
@@ -1133,12 +1179,14 @@ async function playHitReaction(el, sprite, anim, holdMs = 350, fatal = false) {
   }
   if (hit && el.classList.contains('floating')) {
     // Eye Flyer, in three beats: knocked back, and 0.1s into that it starts slowly tipping its nose
-    // up; then it levels out while flying home - slower than it was knocked away
+    // up; then it holds there on its ATTACKED pose for a beat so the hit reads clearly, then it
+    // levels out while flying home - slower than it was knocked away
     await wait(FLOAT_TILT_DELAY_MS);
     const deg = FLOAT_KNOCK_TILT_MIN + Math.random() * (FLOAT_KNOCK_TILT_MAX - FLOAT_KNOCK_TILT_MIN);
     spinSprite(el, deg, FLOAT_TILT_IN_MS, 'ease-in-out');
-    await wait(FLOAT_TILT_IN_MS);
+    await wait(FLOAT_TILT_IN_MS + FLOAT_ATTACKED_HOLD_MS);
     el.classList.remove('hit-shake', 'flash-white');
+    resyncFloatBob(el);
     // recovered: flies home on its normal idle (flickering its 2 idle frames at its own idle pace)
     let idleFrame = 1;
     sprite('IDLE-1');
@@ -1167,6 +1215,7 @@ const FLOAT_KNOCKBACK_UP_FRAC = 0.15; // of its box height, upwards
 const FLOAT_KNOCKBACK_OUT_MS = 80;   // knocked away - fast
 const FLOAT_TILT_DELAY_MS = 30;      // the nose starts tipping up this long into the knockback
 const FLOAT_TILT_IN_MS = 130;        // and tips up slowly over this long
+const FLOAT_ATTACKED_HOLD_MS = 260;  // then holds on its ATTACKED pose this much longer before idle
 const FLOAT_TILT_OUT_MS = 650;       // levels out again during the flight home
 const FLOAT_KNOCKBACK_BACK_MS = 1100; // flies home - much slower than the knock away
 function knockOut(el) {
@@ -1183,40 +1232,85 @@ function knockOut(el) {
 // x and y run as two separate animations (y added on top of x) so each gets its own easing: x is
 // one smooth ease-out push the whole way, while y rises fast and drops with gravity-like
 // acceleration. No rotation: every tilt variant tried looked comical.
-const FATAL_HOP_BACK_PX = 315; // distance backwards over the whole hop
-const FATAL_HOP_UP_PX = 10;    // apex height - just a slight lift
+const FATAL_HOP_BACK_PX = 315; // player's own killing-blow hop: distance backwards over the whole hop
+const FATAL_HOP_UP_PX = 10;    // player's own apex height - just a slight lift
 const FATAL_HOP_RISE_MS = 140; // up to the apex
 const FATAL_HOP_FALL_MS = 380; // apex to the ground on DEAD
 // when the ATTACKED pose gives way to DEAD, counted from the hit - kept separate from the apex so
 // the hurt pose stays readable before it drops
 const FATAL_DEAD_SWAP_MS = 320;
-const FATAL_HOP_MS = FATAL_HOP_RISE_MS + FATAL_HOP_FALL_MS;
-const FATAL_HOP_APEX_AT = FATAL_HOP_RISE_MS / FATAL_HOP_MS; // where the fall starts
+// Franky's killing blow travels the same distance as the player's hop, but once it lands it
+// bounces back up off the ground once while still sliding backward, like Eye Flyer's own fall
+// (see fallDown: "already sliding backwards during the ATTACKED hold; one ease-out push covers
+// the hold and the fall") instead of sliding side to side - that read as a sway (ส่าย), not a
+// bounce (กระเด็น). Still no rotation (see above: every tilt variant tried on Franky looked comical).
+const FRANKY_FATAL_HOP_UP_PX = 70;      // apex of the initial throw-up - higher than the landing bounce
+const FRANKY_FATAL_HOP_RISE_MS = 100;   // faster than the player's own rise - a quicker first float
+const FRANKY_FATAL_BOUNCE_UP_PX = 50;   // how high the landing bounce rises
+const FRANKY_FATAL_BOUNCE_MS = 220;     // how long the landing bounce takes, on top of the hop itself
+const FRANKY_FATAL_BOUNCE_APEX_AT = 0.45; // where in the bounce phase it's highest
+const FRANKY_FATAL_RETREAT_PX = 60;     // extra distance slid back over the bounce (315 + 60 = 375)
+// any enemy standing close to the right screen edge (the front-row slots nearest it) must not slide
+// its death knockback past that edge - hold it back, same as hitting a wall. Used by both Franky's
+// fatalSlide and Eye Flyer's fallDown below.
+const GAME_WIDTH = 1920; // design canvas width (#gameRoot) - see fitGameRoot
+const EDGE_MARGIN_PX = 20; // a little daylight left between the corpse and the very edge
+// how far right this enemy can still slide before its box (death frames aren't in SPRITE_BOUNDS, so
+// this assumes the full box is visible - the safe, conservative edge) touches the screen edge
+function rightEdgeRoom(el) {
+  const left = parseFloat(el.style.left) || 0;
+  const width = parseFloat(el.style.width) || 0;
+  return Math.max(0, GAME_WIDTH - EDGE_MARGIN_PX - left - width);
+}
 async function fatalSlide(el, sprite) {
-  const isHero = el.classList.contains('hero-fighter');
-  const dir = isHero ? -1 : 1;
+  // heroes are knocked back to the LEFT: one standing far left (back row) stops at the screen's left
+  // edge instead of leaving it; Namu's front-row spot leaves room for the full hop
+  const isPlayer = el.classList.contains('hero-fighter');
+  const dir = isPlayer ? -1 : 1;
   const x0 = parseFloat(el.style.translate) || 0; // normally 0 - it starts from where it stands
-  let x1 = Math.round(x0 + dir * FATAL_HOP_BACK_PX);
-  // a hero standing far left (back row) stops at the screen's left edge instead of leaving it
-  if (isHero) x1 = Math.max(x1, -Math.round(el.offsetLeft + el.offsetWidth * 0.08));
-  const timing = { duration: FATAL_HOP_MS, fill: 'forwards' };
+  const edgeRoom = isPlayer ? Math.max(0, Math.round(el.offsetLeft + el.offsetWidth * 0.08)) : rightEdgeRoom(el);
+  const x1 = Math.round(x0 + dir * Math.min(FATAL_HOP_BACK_PX, edgeRoom));
+  // Franky rises to its apex quicker than the player does - a snappier first float - then falls
+  // at the same rate as the player's own hop
+  const hopRiseMs = isPlayer ? FATAL_HOP_RISE_MS : FRANKY_FATAL_HOP_RISE_MS;
+  const hopMs = hopRiseMs + FATAL_HOP_FALL_MS;
+  const hopApexAt = hopRiseMs / hopMs;
+  // Franky keeps sliding back, further still, all through its landing bounce; the player's own
+  // hop is unchanged, so it has no bounce stage at all
+  const bounceMs = isPlayer ? 0 : FRANKY_FATAL_BOUNCE_MS;
+  const totalMs = hopMs + bounceMs;
+  const landAt = hopMs / totalMs;
+  const x2 = isPlayer ? x1 : Math.round(x0 + dir * Math.min(FATAL_HOP_BACK_PX + FRANKY_FATAL_RETREAT_PX, edgeRoom));
+  const timing = { duration: totalMs, fill: 'forwards' };
   const push = el.animate([
     { translate: `${x0}px 0px`, easing: 'cubic-bezier(.25,.6,.4,1)' },
-    { translate: `${x1}px 0px` },
+    { translate: `${x1}px 0px`, offset: landAt, easing: 'ease-out' },
+    // keeps sliding back the whole time it's bouncing, instead of holding still until it's done
+    { translate: `${x2}px 0px` },
   ], timing);
-  const lift = el.animate([
+  const hopUpPx = isPlayer ? FATAL_HOP_UP_PX : FRANKY_FATAL_HOP_UP_PX;
+  const liftKeyframes = [
     { translate: '0px 0px', easing: 'cubic-bezier(.2,.8,.4,1)' },
     // the drop accelerates like gravity (ease-in quad) - an ease-in-out hung at the top and looked floaty
-    { translate: `0px ${-FATAL_HOP_UP_PX}px`, offset: FATAL_HOP_APEX_AT, easing: 'cubic-bezier(.55,.085,.68,.53)' },
-    { translate: '0px 0px' },
-  ], { ...timing, composite: 'add' });
+    { translate: `0px ${-hopUpPx}px`, offset: hopApexAt * landAt, easing: 'cubic-bezier(.55,.085,.68,.53)' },
+    { translate: '0px 0px', offset: landAt, easing: isPlayer ? undefined : 'ease-out' },
+  ];
+  if (!isPlayer) {
+    // bounces up off the ground once - rising decelerates (ease-out), falling back accelerates
+    // (ease-in), the same shape as Eye Flyer's own landing bounce
+    liftKeyframes.push(
+      { translate: `0px ${-FRANKY_FATAL_BOUNCE_UP_PX}px`, offset: landAt + (1 - landAt) * FRANKY_FATAL_BOUNCE_APEX_AT, easing: 'ease-in' },
+      { translate: '0px 0px' },
+    );
+  }
+  const lift = el.animate(liftKeyframes, { duration: totalMs, fill: 'forwards', composite: 'add' });
   // stays on its ATTACKED pose for a beat, then goes limp on its DEAD frame for the rest of the slide
   await wait(FATAL_DEAD_SWAP_MS);
   sprite('DEAD');
   await push.finished;
   // hand the final spot back to the inline style (no transition), then drop the finished animations
   el.style.setProperty('--kb-ms', '0ms');
-  el.style.translate = `${x1}px 0px`;
+  el.style.translate = `${x2}px 0px`;
   [push, lift].forEach((a) => a.cancel());
 }
 async function knockReturn(el) {
@@ -1239,6 +1333,16 @@ function spinSprite(el, deg, ms, ease) {
   img.style.setProperty('--rot-ms', `${ms}ms`);
   img.style.setProperty('--rot-ease', ease);
   img.style.rotate = `${deg}deg`;
+}
+
+// .flash-white briefly swaps the sprite img's animation-name to the flash keyframe (see style.css),
+// so its own bob restarts from scratch the moment flash-white is cleared - but the .enemy-tag's bob
+// never stopped, so the two drift out of phase for good unless the tag's is restarted in lockstep.
+function resyncFloatBob(el) {
+  const tag = el.querySelector('.enemy-tag');
+  tag.style.animation = 'none';
+  void tag.offsetWidth; // force the drop to be seen before clearing it, so the bob truly restarts
+  tag.style.animation = '';
 }
 
 // a floating enemy's killing blow: it freezes on its ATTACKED pose (still hovering) for a moment,
@@ -1277,7 +1381,9 @@ async function fallDown(el, sprite) {
   // already sliding backwards during the ATTACKED hold; one ease-out push covers the hold and the fall
   el.style.setProperty('--kb-ms', `${Math.round(FALL_KNOCKBACK_FRAC / FALL_PUSH_SPEED)}ms`);
   el.style.setProperty('--kb-ease', 'ease-out');
-  el.style.translate = `${Math.round(el.offsetWidth * FALL_KNOCKBACK_FRAC)}px 0px`; // the corpse stays where it lands
+  // the corpse stays where it lands, but not past the right screen edge (see rightEdgeRoom)
+  const knockback = Math.min(el.offsetWidth * FALL_KNOCKBACK_FRAC, rightEdgeRoom(el));
+  el.style.translate = `${Math.round(knockback)}px 0px`;
   spinSprite(el, FALL_NOSE_UP_DEG, FALL_HOLD_MS, 'ease-out'); // nose tips up during the hold
   await wait(FALL_HOLD_MS);
   el.classList.remove('hit-shake', 'flash-white');
@@ -1371,6 +1477,8 @@ async function performPlayerAttack(hero, card, move, target) {
     : computeNormalDamage(card.atk, hero.level, move.enemyDef, state.enemy.level);
   const willDodge = !!normalRoll && normalRoll.defended && !ENEMY_KINDS[target.kind].hasGuardPose;
   let dodgeOutDone = Promise.resolve();
+  // picked up front so the run-in can swap to it before the hero actually arrives
+  const normalFrame = hero.normalFrames[rand(0, hero.normalFrames.length - 1)];
 
   if (!stationary) {
     const moverFrame = isDash ? movePose(move.power) : hero.runFrame;
@@ -1390,7 +1498,13 @@ async function performPlayerAttack(hero, card, move, target) {
         await dodgeOut(target.el);
       })();
     }
-    await advance(hero.el, dx, dy, moveSpeed);
+    if (isUltimate) {
+      await advance(hero.el, dx, dy, moveSpeed);
+    } else {
+      // swap off the run-in pose onto the real strike frame a beat before landing, instead
+      // of only once the hero has fully arrived
+      await advanceToStrike(hero.el, dx, dy, moveSpeed, () => hero.setSprite(normalFrame));
+    }
   }
 
   let damage, defended, animName;
@@ -1403,7 +1517,6 @@ async function performPlayerAttack(hero, card, move, target) {
     renderBars();
     setMessage(`${hero.name} ใช้ท่าไม้ตาย "${move.power.label}" ใส่ ${target.name}! โจมตี ${damage} แรง`);
   } else {
-    hero.setSprite(hero.normalFrames[rand(0, hero.normalFrames.length - 1)]);
     const r = normalRoll;
     damage = r.damage; defended = r.defended;
     // Eye Flyer has no dedicated guard/dodge frame - a miss just leaves it floating in its own idle
@@ -1416,9 +1529,9 @@ async function performPlayerAttack(hero, card, move, target) {
     await flyFireball(hero, target); // the fireball's flight *is* the travel/impact beat for this move
   } else if (isLightning) {
     await strikeLightning(target); // the bolt's strike *is* the impact beat for this move
-  } else {
-    await wait(120);
   }
+  // otherwise (normal hit / dash) the punch/kick/charge already landed on arrival - the defender
+  // reacts immediately on contact instead of waiting a beat after the swing connects
 
   target.hp = clamp(target.hp - damage, 0, target.maxHp);
   renderBars();
@@ -1471,7 +1584,7 @@ async function performStormAttack(hero, card, move) {
   const damage = computeUltimateDamage(card.atk, hero.level, state.enemy.level, move.power.mult);
   hero.be = clamp(hero.be - move.power.cost, 0, hero.maxBe);
   renderBars();
-  setMessage(`${hero.name} ใช้ท่าไม้ตาย "${move.power.label}"! ฟาด Franky ทั้ง ${targets.length} ตัว ตัวละ ${damage}`);
+  setMessage(`${hero.name} ใช้ท่าไม้ตาย "${move.power.label}"! ฟาดศัตรูทั้ง ${targets.length} ตัว ตัวละ ${damage}`);
 
   await strikeLightning(targets);
 
@@ -1671,10 +1784,13 @@ async function performEnemyAttack(attacker, enemyCard, hero, heroDef, move = { t
     attacker.img('IDLE-1'), hero.img('IDLE-1'), ENEMY_BODY_OVERLAP
   );
   const enemyDy = computeApproachDy(attacker.el, hero.el);
-  await advance(attacker.el, enemyDx, enemyDy, moveSpeed);
-
-  // Franky swaps to its dedicated claw frame on impact; Eye Flyer only has the one frame, so it keeps it
-  if (kind.hasClaw) attacker.setSprite('CLAW');
+  // Franky swaps to its dedicated claw frame a beat before impact, instead of only once it has
+  // fully arrived; Eye Flyer only has the one frame, so it just keeps running in on it
+  if (kind.hasClaw) {
+    await advanceToStrike(attacker.el, enemyDx, enemyDy, moveSpeed, () => attacker.setSprite('CLAW'));
+  } else {
+    await advance(attacker.el, enemyDx, enemyDy, moveSpeed);
+  }
 
   let damage, defended;
   if (isFireAttack) {
@@ -1686,7 +1802,7 @@ async function performEnemyAttack(attacker, enemyCard, hero, heroDef, move = { t
     damage = r.damage; defended = r.defended;
     setMessage(defended ? `${hero.name} ป้องกันการโจมตีของ ${attacker.name} ได้!` : `${attacker.name} โจมตีโดน! ${hero.name} เสียพลัง ${damage}`);
   }
-  await wait(120);
+  // the hero reacts immediately on contact instead of waiting a beat after the charge/claw connects
 
   hero.hp = clamp(hero.hp - damage, 0, hero.maxHp);
   renderBars();
@@ -1777,8 +1893,8 @@ async function resolveRound(picks) {
   const firstPick = picks.find((p) => p.target);
   const shown = firstPick ? firstPick.target : aliveEnemies()[0];
   renderEnemyReveal(shown, shown.roundCard);
-  const order = turns.map((t) => (t.who === 'hero' ? t.pick.hero.name : t.who.name.replace('Franky ', ''))).join(' → ');
-  setMessage(`เปิดไพ่! Franky ทุกตัวจะโจมตีด้วย\nลำดับ (DEF สูงก่อน): ${order}`);
+  const order = turns.map((t) => (t.who === 'hero' ? t.pick.hero.name : t.who.name)).join(' → ');
+  setMessage(`เปิดไพ่! ศัตรูทุกตัวจะโจมตีด้วย\nลำดับ (DEF สูงก่อน): ${order}`);
   await wait(1800);
 
   const downed = [];
@@ -1829,62 +1945,118 @@ async function resolveRound(picks) {
   return { partyDown: aliveHeroes().length === 0, downed };
 }
 
+// ---------- "เลือกวิธีต่อสู้!" gate: the dealt hand stays face-down until a method is chosen ----------
+function waitForCombatMethod() {
+  return new Promise((resolve) => {
+    const pick = (result) => { backHandler = null; clearChoices(); resolve(result); };
+    setMessage('เลือกวิธีต่อสู้!');
+    showChoices([
+      { label: 'เลือกไพ่เพื่อโจมตี', onClick: () => pick('card') },
+      { label: 'เล่นอัตโนมัติ', onClick: () => pick('auto') },
+      { label: 'ย้อนกลับ', onClick: () => pick('back') },
+    ]);
+    // a clickable stand-in for the Esc/Backspace shortcut, in case the player doesn't know it
+    backHandler = () => pick('back');
+  });
+}
+
 // ---------- main game loop ----------
 async function showEncounter() {
-  dom.encounterBanner.textContent = `พบศัตรู Franky ${enemyCount} ตัว!`;
+  dom.encounterBanner.textContent = `พบศัตรู ${enemyCount} ตัว!`;
   dom.encounterBanner.classList.add('show');
-  setMessage(`พบศัตรู Franky ${enemyCount} ตัว ต้องการจะทำอะไร?`);
+  setMessage(`พบศัตรู ${enemyCount} ตัว ต้องการจะทำอะไร?`);
   renderFacedownDeck(6); // cards wait face-down until the player commits to fight
   await waitForIntroChoice();
   dom.encounterBanner.classList.remove('show');
 }
 
 // one hero's choices for this round: a card, then (on its own zodiac, BE allowing) an ultimate,
-// then a target (skipped for the storm ultimate, which hits everyone)
-async function chooseHeroAction(hero, first) {
+// then a target (skipped for the storm ultimate, which hits everyone).
+// Returns { hero, card, move, target }, or GO_BACK if the player backs out of the card pick.
+// Backing out of the target select instead deals this hero a fresh hand (as for a single hero).
+async function chooseHeroAction(hero) {
   setActiveHero(hero);
-  if (!first) {
+  if ([...dom.cardRow.querySelectorAll('.card-flip-inner')].some((c) => c.classList.contains('flipped'))) {
     // the previous hero's hand closes back face-down before this hero's hand is dealt
     closeAllHandCards();
     await wait(450);
   }
-  setMessage(`${hero.name}: เลือกไพ่เพื่อโจมตี!`);
-  const hand = generateHand(6);
-
-  showAutoBtn(true);
-  const handPicked = renderPlayerHand(hand);
-  pendingAuto = autoPickCard;
-  if (autoPlay) scheduleAuto(900);
-  const card = await handPicked;
-  pendingAuto = null;
-
-  let move = { type: 'normal' };
-  if (card.zodiac === hero.zodiac) {
-    const cheapest = Math.min(...hero.moves.map((m) => m.cost));
-    if (hero.be < cheapest) {
-      setMessage(`ไพ่ตรงราศี ${hero.zodiac} แต่ BE ของ ${hero.name} ไม่พอ! ใช้โจมตีปกติแทน`);
-      await wait(1200);
+  let hand = generateHand(6);
+  while (true) {
+    setMessage(`${hero.name}: เลือกไพ่เพื่อโจมตี!`);
+    const handPicked = renderPlayerHand(hand);
+    pendingAuto = autoPickCard;
+    if (autoPlay) {
+      scheduleAuto(900);
     } else {
-      const power = await waitForUltimateChoice(hero);
-      move = { type: 'ultimate', power };
+      // a clickable stand-in for the Esc/Backspace shortcut, in case the player doesn't know it
+      showChoices([{ label: 'ย้อนกลับ', onClick: () => { if (backHandler) backHandler(); } }]);
     }
-  }
+    const backRequested = new Promise((resolve) => { backHandler = () => resolve(GO_BACK); });
+    const picked = await Promise.race([handPicked, backRequested]);
+    clearChoices();
+    backHandler = null;
+    pendingAuto = null;
+    if (picked === GO_BACK) return GO_BACK;
+    const card = picked;
 
-  const isStorm = !!(move.power && move.power.aoe);
-  const target = isStorm ? null : await waitForTarget(hero);
-  if (target) currentTarget = target;
-  renderBars();
-  return { hero, card, move, target };
+    let move = { type: 'normal' };
+    if (card.zodiac === hero.zodiac) {
+      const cheapest = Math.min(...hero.moves.map((m) => m.cost));
+      if (hero.be < cheapest) {
+        setMessage(`ไพ่ตรงราศี ${hero.zodiac} แต่ BE ของ ${hero.name} ไม่พอ! ใช้โจมตีปกติแทน`);
+        await wait(1200);
+      } else {
+        const power = await waitForUltimateChoice(hero);
+        move = { type: 'ultimate', power };
+      }
+    }
+
+    const isStorm = !!(move.power && move.power.aoe);
+    const target = isStorm ? null : await waitForTarget(hero);
+    if (target === GO_BACK) {
+      // un-confirm this card - a fresh hand, straight back to this hero's card pick
+      hand = generateHand(6);
+      renderFacedownDeck(hand.length);
+      continue;
+    }
+    if (target) currentTarget = target;
+    renderBars();
+    return { hero, card, move, target };
+  }
 }
 
 async function battleLoop() {
-  while (true) {
+  outer: while (true) {
     clearRevealSlots();
+    showAutoBtn(false);
+    setActiveHero(null);
+    renderFacedownDeck(6); // cards wait face-down until a method is chosen below
+
+    if (!autoPlay) {
+      const method = await waitForCombatMethod();
+      if (method === 'back') { await showEncounter(); continue; }
+      if (method === 'auto') autoPlay = true;
+    }
+
+    // every living hero picks in turn. Backing out of a hero's card pick returns to the hero before
+    // it (undoing that hero's pick), or - for the first hero - to the "เลือกวิธีต่อสู้!" gate above
     const picks = [];
     const party = aliveHeroes();
-    for (let i = 0; i < party.length; i++) {
-      picks.push(await chooseHeroAction(party[i], i === 0));
+    for (let i = 0; i < party.length;) {
+      const pick = await chooseHeroAction(party[i]);
+      if (pick === GO_BACK) {
+        dom.cardRow.innerHTML = '';
+        if (i === 0) continue outer;
+        picks.pop();
+        i -= 1;
+        renderPlayerReveal(picks);
+        renderFacedownDeck(6);
+        continue;
+      }
+      picks.push(pick);
       renderPlayerReveal(picks); // each hero's chosen card shows under the panel as it is picked
+      i += 1;
     }
     setActiveHero(null);
 
@@ -1905,7 +2077,7 @@ async function battleLoop() {
       autoPlay = false;
       pendingAuto = null;
       showAutoBtn(false);
-      setMessage(won ? 'คุณชนะ! Franky ทั้งหมดพ่ายแพ้' : 'คุณแพ้! ทีมของเราสิ้นสติทั้งหมด');
+      setMessage(won ? 'คุณชนะ! ศัตรูทั้งหมดพ่ายแพ้' : 'คุณแพ้! ทีมของเราสิ้นสติทั้งหมด');
       showChoices([{
         label: 'เริ่มใหม่',
         onClick: () => { clearChoices(); resetGame(); },
