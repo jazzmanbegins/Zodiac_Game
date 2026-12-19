@@ -21,6 +21,7 @@ const NUMBER_WORDS = ['ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EI
 const HERO_IMG = (dir) => (f) => `Image/Character/${dir}/${f}.png`;
 const NAMU_IMG = HERO_IMG('Namu');
 const KIERA_IMG = HERO_IMG('Kiera');
+const VICHAN_IMG = HERO_IMG('Vichan');
 const E_IMG = (f) => `Image/Enemies/Franky/FRANKEN_${f}.png`;
 // frames are .png unless the name already carries its own extension (the .webp death frames)
 const EF_IMG = (f) => `Image/Enemies/Eye Flyer/${f}${/\.\w+$/.test(f) ? '' : '.png'}`;
@@ -89,6 +90,21 @@ const KIERA_MOVES = [
   { key: 'VOLLEY', kind: 'volley', pose: 'POWER-1', label: 'บอลไฟ', cost: 80, mult: 1.4, aoe: true },
   // fills one living hero's HP back to full - herself or a teammate - in the POWER-2 pose
   { key: 'HEAL', kind: 'heal', pose: 'POWER-2', label: 'เติมพลัง', cost: 50, ally: true },
+];
+const VICHAN_MOVES = [
+  { key: 'POWER-SOFT-KICK', kind: 'dash', label: 'เตะเบาพลัง', cost: 10, mult: 1.1 },
+  { key: 'POWER-PUNCH', kind: 'dash', label: 'หมัดพลัง', cost: 40, mult: 1.5 },
+  { key: 'POWER-KICK', kind: 'dash', label: 'เตะพลัง', cost: 40, mult: 1.6 },
+  // a wave ultimate like Namu's: stands still in the Power Punch pose and throws a projectile from
+  // its charge glow - just with its own SPIN-FIRE 1-3 frames standing in for the generic fireball.
+  // Both the hand glow and the projectile are sized up from the defaults: SPIN-FIRE's own art is a
+  // wide fire spiral (~1630x780 of its 2048 canvas, a ~2.08:1 aspect) that reads too small/thin at
+  // the generic fireball's 170x113 box.
+  {
+    key: 'SPIN-FIRE', kind: 'wave', pose: 'POWER-PUNCH', label: 'หมุนเพลิง', cost: 60, mult: 2.0,
+    projectile: ['SPIN-FIRE-1', 'SPIN-FIRE-2', 'SPIN-FIRE-3'],
+    chargeSize: 210, projectileSize: { w: 340, h: 163 },
+  },
 ];
 const movePose = (power) => power.pose || power.key;
 // a heal is only worth casting while some living hero is below full HP
@@ -201,9 +217,20 @@ const HERO_DEFS = {
     frameClass: {},
     hitZone: { left: 20, right: 34, top: 30, bottom: 11 }, // % of the box: IDLE-1 body 400-1345 x 724-2146
   },
+  vichan: {
+    // 2048x2048 canvas, same square aspect as Namu's - same box size
+    name: 'Vichan', img: VICHAN_IMG, zodiac: 'LEO', moves: VICHAN_MOVES,
+    box: { w: 384, h: 384 },
+    // the fist/flame origin in the POWER-PUNCH pose: (1300, 710) on the canvas
+    castPoint: { x: 1300 / 2048, y: (2048 - 710) / 2048 },
+    chestFrac: 170 / 384, // measured the same way as Namu's
+    runFrame: 'ATTACK', normalFrames: ['PUNCH', 'KICK'],
+    frameClass: {},
+    hitZone: { left: 30, right: 31, top: 16, bottom: 14 }, // % of the box: IDLE-1 body 618-1407 x 321-1770 of 2048
+  },
 };
 // who is in the party, in slot order (max PARTY_MAX)
-const PARTY = ['namu', 'kiera'];
+const PARTY = ['namu', 'kiera', 'vichan'];
 const HERO_MAX_HP = 100;
 const HERO_MAX_BE = 100;
 let heroes = [];
@@ -232,8 +259,14 @@ function buildHeroes() {
       <div class="hit-zone" style="left:${hz.left}%;right:${hz.right}%;top:${hz.top}%;bottom:${hz.bottom}%"></div>`;
     dom.heroLayer.appendChild(el);
     const spriteImg = el.querySelector('img');
-    // big frames: load up front so the first use doesn't flash an empty frame
-    ['ATTACK', 'POWER-1', 'POWER-2', ...(def.idleFrames || DEFAULT_IDLE_FRAMES)].forEach((f) => { new Image().src = def.img(f); });
+    // big frames: load up front so the first use doesn't flash an empty frame - each hero's own
+    // ultimate poses (not always named POWER-1/POWER-2) plus any custom projectile frames (e.g.
+    // Vichan's SPIN-FIRE 1-3, standing in for the generic fireball) come from its own move list
+    // instead of a hardcoded guess
+    const movePoses = def.moves.map((m) => movePose(m));
+    const projectileFrames = def.moves.flatMap((m) => m.projectile || []);
+    [...new Set(['ATTACK', ...movePoses, ...projectileFrames, ...(def.idleFrames || DEFAULT_IDLE_FRAMES)])]
+      .forEach((f) => { new Image().src = def.img(f); });
     return {
       ...def,
       key,
@@ -795,6 +828,13 @@ const SPRITE_BOUNDS = {
   [KIERA_IMG('IDLE-1')]: { width: 2048, left: 400, right: 1345 },
   [KIERA_IMG('ATTACK')]: { width: 2048, left: 207, right: 1808 },
   [KIERA_IMG('POWER-1')]: { width: 2048, left: 295, right: 2039 },
+  // Vichan's 2048x2048 canvas, same square aspect as Namu's (no CSS scale hack needed - every frame
+  // shares this one canvas size)
+  [VICHAN_IMG('IDLE-1')]: { width: 2048, left: 618, right: 1407 },
+  [VICHAN_IMG('ATTACK')]: { width: 2048, left: 432, right: 1566 },
+  [VICHAN_IMG('POWER-SOFT-KICK')]: { width: 2048, left: 498, right: 1488 },
+  [VICHAN_IMG('POWER-PUNCH')]: { width: 2048, left: 534, right: 1749 },
+  [VICHAN_IMG('POWER-KICK')]: { width: 2048, left: 498, right: 1581 },
   [E_IMG('ATTACK')]: { width: 550, left: 63, right: 494 },
   [E_IMG('IDLE-1')]: { width: 550, left: 153, right: 396 },
   // Eye Flyer's canvas is 2048x2048 (vs. the 550x550 Franky/player canvases), measured the same way
@@ -915,7 +955,8 @@ function setFxColor(el, color = 'orange') {
 }
 Object.keys(FX_DIRS).forEach((c) => [...fxFrames('fireball', 'FIREBALL', c), ...fxFrames('lightning', 'LIGHTNING', c)]
   .forEach((src) => { new Image().src = src; }));
-const FIREBALL_WRAP_H = 113;        // matches .fireball-wrap's height
+const FIREBALL_WRAP_W = 170;         // .fireball-wrap's own base size - a move can grow this
+const FIREBALL_WRAP_H = 113;        // (move.power.projectileSize), e.g. for a bigger custom projectile
 
 // charges a glow at Namu's outstretched hand before the wave ultimate fires: it grows in place
 // over FIREBALL_CHARGE_MS, and only once it's grown to size does flyFireball below launch the shot.
@@ -924,7 +965,7 @@ const FIREBALL_WRAP_H = 113;        // matches .fireball-wrap's height
 // outgrowing the halo slightly less, so they read as one deepening ball of energy rather than a
 // single flat circle.
 const FIREBALL_CHARGE_MS = 550;
-const FIREBALL_CHARGE_HALF = 75; // half of .fireball-charge's fixed 150px width/height
+const FIREBALL_CHARGE_SIZE = 150; // .fireball-charge's own base width/height
 // the fireball sprite's own bottom edge sits this far below the charge glow's centre (the hand /
 // staff head), so the ball comes out of the glow
 const FIREBALL_CHARGE_HAND_LIFT = 67;
@@ -936,15 +977,17 @@ function heroCastPoint(hero) {
     bottom: hero.slot.bottom + hero.castPoint.y * hero.box.h,
   };
 }
-async function chargeFireballGlow(hero) {
+// sizePx: a move can grow the glow beyond its default 150px (move.power.chargeSize), e.g. to match
+// a bigger projectile
+async function chargeFireballGlow(hero, sizePx) {
   const p = heroCastPoint(hero);
   // a back-row hero's glow stays behind the front-row heroes (it is drawn after the heroes, so an
   // equal z still puts it over its own caster)
-  await chargeGlow(p.x, p.bottom, hero.slot.z === HERO_BACK_Z ? HERO_BACK_Z : 7, hero.fxColor);
+  await chargeGlow(p.x, p.bottom, hero.slot.z === HERO_BACK_Z ? HERO_BACK_Z : 7, hero.fxColor, sizePx);
 }
 // the charge-up glow itself, centred on any design-space point (Namu's hand, Eye Flyer's eye),
 // drawn at the given z-index; resolves once it has grown to full size and starts fading
-async function chargeGlow(centerX, centerBottom, zIndex, color = 'orange') {
+async function chargeGlow(centerX, centerBottom, zIndex, color = 'orange', sizePx = FIREBALL_CHARGE_SIZE) {
   const charge = dom.fireballCharge;
   setFxColor(charge, color);
   const layers = [
@@ -953,8 +996,11 @@ async function chargeGlow(centerX, centerBottom, zIndex, color = 'orange') {
     // its size grows
     { el: dom.fireballChargeCore, fromScale: 0.3, toScale: 1.05, fromOpacity: 1, toOpacity: 1 },
   ];
-  charge.style.left = `${centerX - FIREBALL_CHARGE_HALF}px`;
-  charge.style.bottom = `${centerBottom - FIREBALL_CHARGE_HALF}px`;
+  const half = sizePx / 2;
+  charge.style.width = `${sizePx}px`;
+  charge.style.height = `${sizePx}px`;
+  charge.style.left = `${centerX - half}px`;
+  charge.style.bottom = `${centerBottom - half}px`;
   charge.style.zIndex = String(zIndex);
 
   layers.forEach(({ el, fromScale, fromOpacity }) => {
@@ -1011,12 +1057,19 @@ function bombOnFighter(fighterEl, zIndex) {
   playBomb(toDesignX(r.left + r.width / 2), toDesignBottom(r.top + r.height / 2), zIndex);
 }
 
-async function flyFireball(hero, target) {
+// customFrames: a hero's own move can swap in its own frames (e.g. Vichan's SPIN-FIRE 1-3) in place
+// of the generic fireball art - any number of frames, cycled in order instead of just flickering 0/1.
+// size: that move can also grow the projectile box itself (move.power.projectileSize) to suit art
+// with different proportions - object-fit: contain (.fireball-fx) keeps it undistorted either way.
+async function flyFireball(hero, target, customFrames, size) {
   const wrap = dom.fireballWrap;
   const fb = dom.fireballFx;
   const enemyRect = target.el.getBoundingClientRect();
   const scale = currentScale || 1;
-  const fbWidthDesign = wrap.getBoundingClientRect().width / scale || 170;
+  wrap.style.width = `${(size && size.w) || FIREBALL_WRAP_W}px`;
+  wrap.style.height = `${(size && size.h) || FIREBALL_WRAP_H}px`;
+  const fbWidthDesign = wrap.getBoundingClientRect().width / scale || FIREBALL_WRAP_W;
+  const fbHeightDesign = wrap.getBoundingClientRect().height / scale || FIREBALL_WRAP_H;
 
   const cast = heroCastPoint(hero);
   const startX = cast.x;
@@ -1040,12 +1093,12 @@ async function flyFireball(hero, target) {
   void wrap.offsetWidth; // flush so the travel transition below actually animates
   wrap.style.transition = '';
 
-  const frames = fxFrames('fireball', 'FIREBALL', hero.fxColor);
+  const frames = customFrames || fxFrames('fireball', 'FIREBALL', hero.fxColor);
   setFxColor(wrap, hero.fxColor);
   fb.src = frames[0];
   let frame = 0;
   const flicker = setInterval(() => {
-    frame = frame ? 0 : 1;
+    frame = (frame + 1) % frames.length;
     fb.src = frames[frame];
   }, 70);
 
@@ -1063,7 +1116,7 @@ async function flyFireball(hero, target) {
   stopZ();
   wrap.style.opacity = '0';
   // blows up where it landed: on its glowing core, at its vertical middle, at the target's depth
-  playBomb(impactX + fbWidthDesign * 0.5, impactBottom + FIREBALL_WRAP_H / 2, target.slot.z + 1);
+  playBomb(impactX + fbWidthDesign * 0.5, impactBottom + fbHeightDesign / 2, target.slot.z + 1);
 }
 
 // quick white strobe over the whole scene, like a lightning flash lighting up the sky
@@ -1550,14 +1603,15 @@ async function performPlayerAttack(hero, card, move, target) {
   stopIdle(target); // the defender's sprite is under manual control too
   const isUltimate = move && move.type === 'ultimate';
   const kind = isUltimate ? move.power.kind : null;
-  // ranged ultimates (wave / lightning) fire from a standstill, no windup/approach
+  // ranged ultimates (wave / lightning / spin) fire from a standstill, no windup/approach
   const stationary = kind === 'wave' || kind === 'lightning';
   // a running hero goes BEHIND every Franky it passes (e.g. behind B on the way to D or F) and is
   // drawn just in front of the Franky it is hitting; standing still it keeps its own row's depth
   const stopZ = stationary ? () => {} : trackPlayerZ(hero, target);
   // the charge ultimate (dash) uses only its own pose, no run-in windup, and moves fast
   const isDash = kind === 'dash';
-  // the wave ultimate throws an actual fireball projectile instead of a generic impact beat
+  // the wave ultimate throws an actual fireball projectile instead of a generic impact beat - a move
+  // can swap in its own frames for that projectile (move.power.projectile, e.g. Vichan's SPIN-FIRE)
   const isFireball = kind === 'wave';
   // the lightning ultimate cracks a bolt down onto the target instead of a generic impact beat
   const isLightning = kind === 'lightning';
@@ -1616,8 +1670,9 @@ async function performPlayerAttack(hero, card, move, target) {
   }
 
   if (isFireball) {
-    await chargeFireballGlow(hero); // glow builds at the hand/staff first; the shot fires once it's grown
-    await flyFireball(hero, target); // the fireball's flight *is* the travel/impact beat for this move
+    await chargeFireballGlow(hero, move.power.chargeSize); // glow builds at the hand/staff first; the shot fires once it's grown
+    const customFrames = move.power.projectile && move.power.projectile.map((f) => hero.img(f));
+    await flyFireball(hero, target, customFrames, move.power.projectileSize); // the fireball's flight *is* the travel/impact beat for this move
   } else if (isLightning) {
     await strikeLightning(target, hero.fxColor); // the bolt's strike *is* the impact beat for this move
   }
