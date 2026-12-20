@@ -231,8 +231,15 @@ const HERO_DEFS = {
 };
 // who is in the party, in slot order (max PARTY_MAX)
 const PARTY = ['namu', 'kiera', 'vichan'];
-const HERO_MAX_HP = 100;
-const HERO_MAX_BE = 100;
+// HP/BE scale with level, Lv.1 -> Lv.99, linearly between the two endpoints below
+const HERO_HP_LV1 = 80, HERO_HP_LV99 = 9999;
+const HERO_BE_LV1 = 120, HERO_BE_LV99 = 9999;
+function heroMaxHp(level) {
+  return Math.round(HERO_HP_LV1 + (HERO_HP_LV99 - HERO_HP_LV1) * (level - 1) / 98);
+}
+function heroMaxBe(level) {
+  return Math.round(HERO_BE_LV1 + (HERO_BE_LV99 - HERO_BE_LV1) * (level - 1) / 98);
+}
 let heroes = [];
 
 function aliveHeroes() { return heroes.filter((h) => h.hp > 0); }
@@ -244,6 +251,7 @@ function buildHeroes() {
   const prevLevels = Object.fromEntries(heroes.map((h) => [h.key, h.level]));
   heroes = PARTY.slice(0, PARTY_MAX).map((key, i) => {
     const def = HERO_DEFS[key];
+    const level = prevLevels[key] || 1;
     const slot = HERO_SLOTS[i];
     const el = document.createElement('div');
     el.className = 'fighter hero-fighter';
@@ -270,9 +278,9 @@ function buildHeroes() {
     return {
       ...def,
       key,
-      level: prevLevels[key] || 1,
-      hp: HERO_MAX_HP, maxHp: HERO_MAX_HP,
-      be: HERO_MAX_BE, maxBe: HERO_MAX_BE,
+      level,
+      hp: heroMaxHp(level), maxHp: heroMaxHp(level),
+      be: heroMaxBe(level), maxBe: heroMaxBe(level),
       size: def.box.h,
       slot, el,
       hitZone: el.querySelector('.hit-zone'),
@@ -494,6 +502,13 @@ window.addEventListener('keydown', (e) => {
 
   heroes.forEach((h) => {
     h.level = clamp(h.level + (isPlus ? 1 : -1), 1, 99);
+    // HP/BE caps move with level too - keep the same fill fraction rather than snapping to full/empty
+    const newMaxHp = heroMaxHp(h.level);
+    const newMaxBe = heroMaxBe(h.level);
+    h.hp = Math.round(h.hp * (newMaxHp / h.maxHp));
+    h.be = Math.round(h.be * (newMaxBe / h.maxBe));
+    h.maxHp = newMaxHp;
+    h.maxBe = newMaxBe;
     flashLevel(h.ui.level);
   });
   renderBars();
