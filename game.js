@@ -10,6 +10,57 @@ function fitGameRoot() {
 window.addEventListener('resize', fitGameRoot);
 fitGameRoot();
 
+// ---------- sound effects (real clips from Image/Audio/SFX) ----------
+const SFX_DIR = 'Image/Audio/SFX/';
+// one clip can back several cues - there are far fewer recorded clips than distinct moments
+const SFX_FILES = {
+  click: 'Select-Menu.mp3', // a command button (the combat-method gate, auto-play, "เลือกไพ่ใบอื่น"...)
+  select: 'Select.mp3',     // picking a card - also still the ally-target pick for the heal ultimate
+  selectEnemy: 'Select Enemy.mp3', // picking which enemy to attack
+  changeCard: 'Change Card.mp3', // a fresh hand is dealt
+  hit: 'ATTACKED.mp3',
+  guard: 'FAIL.mp3',        // the attack is blocked/defended
+  dodge: 'Punch and Kick.mp3', // Eye Flyer specifically: no guard pose, it dodges clear instead
+  knockout: 'ATTACKED.mp3', // one fighter falls - same hit sound whether it's fatal or not
+  chargeUp: 'ATTACK FIRE.mp3',
+  explosion: 'Explode.mp3',
+  thunder: 'Strom.mp3',
+  dash: 'ATTACK FIRE.mp3',
+  heal: 'flip card.mp3',
+  powerUp: 'power-up.mp3',  // the ally on the receiving end of the heal, once its glow starts
+  ultimateCast: 'ATTACK FIRE.mp3',
+  enemyCast: 'ATTACK FIRE.mp3',
+  victory: 'Winner.mp3',
+  defeat: 'Lose.mp3',       // the whole party is down
+};
+const SFX_VOLUME = { guard: 0.9, chargeUp: 0.5, heal: 0.5, click: 0.5, select: 0.5, explosion: 0.5, thunder: 0.5 }; // default is 1 when not listed here
+
+const sfxPool = {}; // one loaded <audio> per clip file, cloned on play so overlapping cues don't cut each other off
+function sfxFor(name) {
+  const file = SFX_FILES[name];
+  if (!sfxPool[file]) {
+    const audio = new Audio(SFX_DIR + file);
+    audio.preload = 'auto';
+    sfxPool[file] = audio;
+  }
+  return sfxPool[file];
+}
+const Sound = {};
+Object.keys(SFX_FILES).forEach((name) => {
+  Sound[name] = () => {
+    const node = sfxFor(name).cloneNode();
+    node.volume = SFX_VOLUME[name] ?? 1;
+    node.play().catch(() => {}); // blocked until the page has had a user gesture - fails silently until then
+  };
+});
+
+// ---------- background music - loops through the fight, stops the instant it's won or lost ----------
+const bgm = new Audio('Image/Audio/Music/Midnight Pursuit.mp3');
+bgm.loop = true;
+bgm.volume = 0.3;
+function playBgm() { bgm.play().catch(() => {}); }
+function stopBgm() { bgm.pause(); bgm.currentTime = 0; }
+
 // ---------- asset helpers ----------
 const ZODIACS = [
   'ARIS', 'TAURUS', 'GEMINI', 'CANCER', 'LEO', 'VIRGO',
@@ -138,14 +189,13 @@ const ENEMY_FIRST_LEFT = 852;
 // rightmost spot (front row): its head tag still ends left of the enemy reveal card (x >= 1742)
 const ENEMY_LAST_LEFT = 1490;
 const ENEMY_STEP = (ENEMY_LAST_LEFT - ENEMY_FIRST_LEFT) / (ENEMY_MAX - 1); // ~128px
-// layer stack (effects start at z 8):  back row 2 < player 4 < front row 6
+// layer stack (effects start at z 8):  back row 2 < heroes (3-6, see HERO_SLOTS) < front row 6
 // A Franky running out to attack, while it is passing other Franky (see trackAttackerZ):
 //  - front (lower) row runner: goes BEHIND its row-mates (B stays on top of D when D runs past it)
 //  - back (upper) row runner: goes OVER its back-row mates (E runs over C and A) but still
 //    behind the whole front row
-// and only once it is clear of them all does it come up over Namu.
+// and only once it is clear of them all does it come up over a front-row hero.
 const Z_BACK_ROW = 2;
-const PLAYER_HOME_Z = 4;
 const Z_FRONT_ROW = 6;
 const Z_BACK_RUNNER = 5;   // back-row attacker passing Franky: over the back row, under the front row
 const Z_FRONT_RUNNER = 5;  // front-row attacker passing Franky: under its row-mates, over the back row
@@ -172,18 +222,20 @@ let currentTarget = null; // the Franky shown in the top-right panel
 
 // ---------- our party: up to PARTY_MAX heroes fight together on the left half ----------
 // Each hero has its own HP/BE/level, its own zodiac card (which unlocks its own ultimates) and picks
-// its own card + target every round. Heroes stand in two rows like the enemies, mirrored: the front
-// row (lower, drawn over) at z HERO_FRONT_Z, the back row (higher, drawn behind) at HERO_BACK_Z -
-// both between the enemy back row (2) and front row (6).
+// its own card + target every round. Heroes stand in two rows like the enemies, mirrored: a `front`
+// row (lower, drawn over) and a back row (higher, drawn behind), both z-wise between the enemy back
+// row (2) and front row (6). `front` is the row used by all the movement/attack depth-tracking below
+// (trackPlayerZ, trackEffectZ, chargeGlow...); within a row each slot still gets its OWN z, so two
+// heroes standing at the same row never tie and need a DOM-order tiebreak - each slot's static rank
+// (used once everyone is standing still, e.g. two overlapping corpses) is fixed top to bottom: Namu,
+// Vichan, the reserved 4th spot, Kiera.
 const PARTY_MAX = 4;
-const HERO_FRONT_Z = PLAYER_HOME_Z; // 4
-const HERO_BACK_Z = 3;
 // slot 0 is Namu's original spot, so every effect tuned around it still lines up
 const HERO_SLOTS = [
-  { left: 430, bottom: 70, z: HERO_FRONT_Z },
-  { left: 262, bottom: 210, z: HERO_BACK_Z },
-  { left: 120, bottom: 55, z: HERO_FRONT_Z },
-  { left: -30, bottom: 210, z: HERO_BACK_Z },
+  { left: 430, bottom: 10, z: 6, front: true },   // Namu - lowered so he's clearly the frontmost/topmost
+  { left: 330, bottom: 210, z: 2, front: false }, // Kiera - moved right, off of Vichan; bottommost of the four
+  { left: 120, bottom: 109, z: 4, front: true },  // Vichan - raised 5% of the canvas height (54px)
+  { left: -30, bottom: 210, z: 3, front: false }, // reserved for a future 4th hero
 ];
 // box: the fighter's sprite box in design px; its aspect matches the art's own canvas, so the art
 //   fills it exactly and SPRITE_BOUNDS fractions apply to the box directly
@@ -221,6 +273,9 @@ const HERO_DEFS = {
     // 2048x2048 canvas, same square aspect as Namu's - same box size
     name: 'Vichan', img: VICHAN_IMG, zodiac: 'LEO', moves: VICHAN_MOVES,
     box: { w: 384, h: 384 },
+    // he stands raised above the others, but collapses lower when killed - 5% of the canvas height
+    // lower than his own standing spot, not level with it
+    deadDrop: 54,
     // the fist/flame origin in the POWER-PUNCH pose: (1300, 710) on the canvas
     castPoint: { x: 1300 / 2048, y: (2048 - 710) / 2048 },
     chestFrac: 170 / 384, // measured the same way as Namu's
@@ -255,6 +310,7 @@ function buildHeroes() {
     const slot = HERO_SLOTS[i];
     const el = document.createElement('div');
     el.className = 'fighter hero-fighter';
+    el.dataset.hero = key; // lets style.css target one hero's own dead pose (see .dead img scale rules)
     el.style.left = `${slot.left}px`;
     el.style.bottom = `${slot.bottom}px`;
     el.style.zIndex = String(slot.z);
@@ -288,6 +344,10 @@ function buildHeroes() {
       setSprite(frame) {
         spriteImg.src = def.img(frame);
         Object.entries(def.frameClass).forEach(([f, cls]) => el.classList.toggle(cls, frame === f));
+        // tied to the DEAD frame itself, not the later `dead` state class (added only once killHero
+        // runs, after the fall finishes) - so the shrink in style.css starts the instant the DEAD
+        // image appears mid-fall, instead of popping in once it lands
+        el.classList.toggle('frame-dead', frame === 'DEAD');
       },
     };
   });
@@ -599,7 +659,7 @@ function showChoices(options) {
     btn.className = 'choice-btn' + (opt.cls ? ' ' + opt.cls : '');
     btn.textContent = opt.label;
     if (opt.disabled) btn.disabled = true;
-    btn.addEventListener('click', opt.onClick);
+    btn.addEventListener('click', () => { Sound.click(); opt.onClick(); });
     dom.choiceRow.appendChild(btn);
   });
 }
@@ -608,7 +668,7 @@ function clearChoices() { dom.choiceRow.innerHTML = ''; }
 function waitForIntroChoice() {
   return new Promise((resolve) => {
     showChoices([
-      { label: 'ต่อสู้', onClick: () => { clearChoices(); resolve(); } },
+      { label: 'ต่อสู้', onClick: () => { clearChoices(); playBgm(); resolve(); } },
       { label: 'ใช้ Item', disabled: true, onClick: () => {} },
       { label: 'หนี', disabled: true, onClick: () => {} },
     ]);
@@ -636,6 +696,7 @@ function renderPlayerHand(hand, taken = new Map()) {
       outers = [...dom.cardRow.children];
     }
   }
+  if (!alreadyUp) Sound.changeCard(); // a fresh hand for this round, not just redrawing the same one
   dom.cardRow.dealtHand = hand;
 
   return new Promise((resolve) => {
@@ -657,6 +718,7 @@ function renderPlayerHand(hand, taken = new Map()) {
       outer.onclick = () => {
         if (outer.classList.contains('disabled')) return;
         if (!inner.classList.contains('flipped')) return;
+        Sound.select();
         outers.forEach((o) => o.classList.remove('selected'));
         outer.classList.add('selected');
         outers.forEach((o) => o.classList.add('disabled'));
@@ -708,6 +770,7 @@ function scheduleAuto(ms) {
 function showAutoBtn(show) { dom.autoBtn.hidden = !show || autoPlay; }
 dom.autoBtn.addEventListener('click', () => {
   if (autoPlay) return;
+  Sound.click();
   autoPlay = true;
   showAutoBtn(false);
   scheduleAuto(250);
@@ -785,7 +848,7 @@ function waitForTarget(hero) {
       clearChoices();
       alive.forEach((x) => { x.el.classList.remove('targetable'); x.hitZone.onclick = null; });
     };
-    const pick = (e) => { stop(); resolve(e); };
+    const pick = (e) => { Sound.selectEnemy(); stop(); resolve(e); };
     alive.forEach((e) => {
       e.el.classList.add('targetable');
       e.hitZone.onclick = () => pick(e);
@@ -814,7 +877,7 @@ function waitForAllyTarget(hero) {
       clearChoices();
       alive.forEach((x) => { x.el.classList.remove('targetable'); x.hitZone.onclick = null; });
     };
-    const pick = (h) => { stop(); resolve(h); };
+    const pick = (h) => { Sound.select(); stop(); resolve(h); };
     alive.forEach((h) => {
       h.el.classList.add('targetable');
       h.hitZone.onclick = () => pick(h);
@@ -998,11 +1061,12 @@ async function chargeFireballGlow(hero, sizePx) {
   const p = heroCastPoint(hero);
   // a back-row hero's glow stays behind the front-row heroes (it is drawn after the heroes, so an
   // equal z still puts it over its own caster)
-  await chargeGlow(p.x, p.bottom, hero.slot.z === HERO_BACK_Z ? HERO_BACK_Z : 7, hero.fxColor, sizePx);
+  await chargeGlow(p.x, p.bottom, !hero.slot.front ? hero.slot.z : 7, hero.fxColor, sizePx);
 }
 // the charge-up glow itself, centred on any design-space point (Namu's hand, Eye Flyer's eye),
 // drawn at the given z-index; resolves once it has grown to full size and starts fading
 async function chargeGlow(centerX, centerBottom, zIndex, color = 'orange', sizePx = FIREBALL_CHARGE_SIZE) {
+  Sound.chargeUp();
   const charge = dom.fireballCharge;
   setFxColor(charge, color);
   const layers = [
@@ -1044,6 +1108,7 @@ BOMB_FRAMES.forEach((src) => { new Image().src = src; });
 const BOMB_SIZE = 520;     // design px for the whole 2048 canvas -> the blast itself ~180-250px across
 const BOMB_FRAME_MS = 70;  // per frame: the whole blast lasts ~0.42s
 function playBomb(centerX, centerBottom, zIndex) {
+  Sound.explosion();
   const img = document.createElement('img');
   img.className = 'bomb-fx';
   img.alt = '';
@@ -1150,6 +1215,7 @@ async function flashScreen() {
 // living one for the storm ultimate) - all bolts crack down and flicker at the same moment.
 // color: the caster's effect colour (see FX_DIRS)
 async function strikeLightning(targets, color = 'orange') {
+  Sound.thunder();
   targets = [].concat(targets);
   const frames = fxFrames('lightning', 'LIGHTNING', color);
   const base = dom.lightningFx;
@@ -1310,14 +1376,24 @@ function shakeScreen() {
 // anim may be null (an Eye Flyer miss, which has no dedicated dodge pose): then nothing is set and
 // no shake/flash plays - whatever pose the target already has (its own floating idle) just continues
 // fatal: this hit takes the target's HP to 0 - a floating enemy then plays its own fall (see fallDown)
-async function playHitReaction(el, sprite, anim, holdMs = 350, fatal = false) {
+// playSound: false when the caller already played one shared hit sound for a whole group of targets
+// hit at once (storm), so it doesn't stack a copy of the same clip per target
+async function playHitReaction(el, sprite, anim, holdMs = 350, fatal = false, deadDropPx = 0, playSound = true) {
   const hit = anim === 'ATTACKED';
+  if (playSound) {
+    if (hit) { if (fatal) Sound.knockout(); else Sound.hit(); }
+    else if (anim === 'GUARD') Sound.guard();
+  }
   if (hit && fatal && el.classList.contains('floating')) {
     await fallDown(el, sprite);
     return;
   }
   if (hit && fatal) {
     // player / Franky killing blow: no ground knockback first - thrown straight into the hop
+    // a fighter that stands raised above its own ground (deadDropPx) collapses all the way down to
+    // it - set before the hop so the whole fall plays out against that lower baseline, landing
+    // exactly there instead of jumping down after
+    if (deadDropPx) el.style.bottom = `${parseFloat(el.style.bottom) - deadDropPx}px`;
     el.classList.add('flash-white', 'hit-shake');
     shakeScreen();
     sprite(anim);
@@ -1670,6 +1746,7 @@ async function performPlayerAttack(hero, card, move, target) {
   let damage, defended, animName;
   if (isUltimate) {
     hero.setSprite(movePose(move.power));
+    if (kind === 'dash') Sound.dash(); else Sound.ultimateCast();
     damage = computeUltimateDamage(card.atk, hero.level, state.enemy.level, move.power.mult);
     defended = false;
     animName = 'ATTACKED';
@@ -1716,6 +1793,7 @@ async function performPlayerAttack(hero, card, move, target) {
   if (!animName) {
     // no dedicated guard/dodge pose for this kind - it already flew off up and to the right during
     // the hero's run-in (see willDodge above); now that the swing has missed, it glides back
+    Sound.dodge();
     await dodgeOutDone;
     await dodgeBack(target.el);
   } else {
@@ -1744,6 +1822,7 @@ async function performVolleyAttack(hero, card, move) {
   stopIdle(hero);
   targets.forEach(stopIdle);
   hero.setSprite(movePose(move.power));
+  Sound.ultimateCast();
 
   const damage = computeUltimateDamage(card.atk, hero.level, state.enemy.level, move.power.mult);
   hero.be = clamp(hero.be - move.power.cost, 0, hero.maxBe);
@@ -1781,6 +1860,7 @@ async function performStormAttack(hero, card, move) {
   stopIdle(hero);
   targets.forEach(stopIdle);
   hero.setSprite(movePose(move.power));
+  Sound.ultimateCast();
 
   const damage = computeUltimateDamage(card.atk, hero.level, state.enemy.level, move.power.mult);
   hero.be = clamp(hero.be - move.power.cost, 0, hero.maxBe);
@@ -1798,7 +1878,8 @@ async function performStormAttack(hero, card, move) {
     startIdle(hero);
   })();
 
-  await Promise.all(targets.map((t) => playHitReaction(t.el, (f) => t.setSprite(f), 'ATTACKED', 350, t.hp <= 0)));
+  Sound.hit(); // one shared impact sound for the whole strike, not one per target - all land at once
+  await Promise.all(targets.map((t) => playHitReaction(t.el, (f) => t.setSprite(f), 'ATTACKED', 350, t.hp <= 0, 0, false)));
   await attackerHome;
 
   const downed = [];
@@ -1820,6 +1901,7 @@ const HEAL_GLOW_MS = 1000; // how long the healed hero blinks (matches .heal-glo
 async function performHeal(hero, move, ally) {
   stopIdle(hero);
   hero.setSprite(movePose(move.power));
+  Sound.heal();
   hero.be = clamp(hero.be - move.power.cost, 0, hero.maxBe);
   renderBars();
   const who = ally === hero ? 'ตัวเอง' : ally.name;
@@ -1828,6 +1910,7 @@ async function performHeal(hero, move, ally) {
   ally.el.classList.remove('heal-glow');
   void ally.el.offsetWidth; // restart the blink even if it is somehow still running
   ally.el.classList.add('heal-glow');
+  Sound.powerUp();
   await wait(300);
   ally.hp = ally.maxHp; // the HP bar fills while it is still blinking
   renderBars();
@@ -1851,13 +1934,13 @@ function visibleSpan(el) {
   const src = enemy ? enemy.img('IDLE-1') : E_IMG('IDLE-1');
   return { left: r.left + visibleEdgeFraction(src, 'left') * r.width, right: r.left + visibleEdgeFraction(src, 'right') * r.width };
 }
-// hero: the hero being attacked. Once clear of the other enemies the attacker comes up over a
-// front-row hero (Z_ATTACKER_CLEAR); going for a back-row hero it stays at that hero's own depth
-// (enemies come later in the DOM, so an equal z still draws it over its target) - under the front
-// row of heroes it passes on the way.
+// hero: the hero being attacked. Once clear of the other enemies the attacker comes up to just over
+// that hero's OWN depth (hero.slot.z + 1), not a single shared height - a shallower front-row hero
+// (Vichan) still stays under a deeper one (Namu) it has to cross. Going for a back-row hero it stays
+// at that hero's own depth, under the whole front row either way.
 function trackAttackerZ(attacker, hero) {
   const low = attacker.slot.z === Z_FRONT_ROW ? Z_FRONT_RUNNER : Z_BACK_RUNNER;
-  const clear = hero && hero.slot.z === HERO_BACK_Z ? HERO_BACK_Z : Z_ATTACKER_CLEAR;
+  const clear = hero ? (hero.slot.front ? hero.slot.z + 1 : hero.slot.z) : Z_ATTACKER_CLEAR;
   let running = true;
   const tick = () => {
     if (!running) return;
@@ -1877,7 +1960,9 @@ function trackAttackerZ(attacker, hero) {
 // Same idea for a hero's run: while its body overlaps the Franky being hit it is drawn just in
 // front of it; while it is passing any other Franky it goes by depth (see below); elsewhere it keeps
 // the target's layer + 1 (so there is no flicker when it reaches it).
-// A back-row hero also passes BEHIND any front-row hero it crosses on its way out.
+// Any hero also passes BEHIND another hero that stands further forward (a higher static z) if their
+// bodies cross on its way out - not just a back-row hero ducking the front row, but also Vichan
+// ducking behind Namu, who stands deeper still within that same front row.
 function heroSpan(hero) {
   const r = hero.el.getBoundingClientRect();
   const src = hero.img('IDLE-1');
@@ -1890,8 +1975,7 @@ function trackPlayerZ(hero, target) {
   // front-row Franky (z 3, the same as onTarget for a back-row target)
   const under = String(target.slot.z === Z_FRONT_ROW ? Z_FRONT_ROW - 1 : Z_BACK_ROW + 1);
   const overlaps = (a, b) => a.left < b.right && a.right > b.left;
-  const frontMates = hero.slot.z === HERO_BACK_Z
-    ? heroes.filter((h) => h !== hero && h.slot.z === HERO_FRONT_Z) : [];
+  const frontMates = heroes.filter((h) => h !== hero && h.slot.z > hero.slot.z);
   let running = true;
   const tick = () => {
     if (!running) return;
@@ -1901,7 +1985,7 @@ function trackPlayerZ(hero, target) {
       const passing = enemies.some((e) => e !== target && !e.el.classList.contains('faded') && overlaps(me, visibleSpan(e.el)));
       if (passing) z = under;
       // judged on its whole box, not just its body: its weapon pokes out ahead of it while running
-      else if (frontMates.some((h) => overlaps(hero.el.getBoundingClientRect(), heroSpan(h)))) z = String(HERO_BACK_Z);
+      else if (frontMates.some((h) => overlaps(hero.el.getBoundingClientRect(), heroSpan(h)))) z = String(hero.slot.z);
     }
     hero.el.style.zIndex = z;
     requestAnimationFrame(tick);
@@ -1914,10 +1998,12 @@ function trackPlayerZ(hero, target) {
 // overlaps any other Franky it goes under it by depth (front-row target: under the front row but
 // over the back row; back-row target: over the back row, under the front row); on the target itself it sits right in
 // front of that Franky; in open air it is drawn over everything.
-// shooter: a back-row hero's shot also passes BEHIND the front-row heroes until it is clear of them
+// shooter: its shot also passes BEHIND any other hero standing further forward (a higher static z)
+// until it is clear of them - a back-row hero's shot behind the whole front row, same as Vichan's
+// own shot behind Namu, who stands deeper still within that same front row.
 function trackEffectZ(el, target, shooter) {
-  const frontMates = shooter && shooter.slot.z === HERO_BACK_Z
-    ? heroes.filter((h) => h !== shooter && h.slot.z === HERO_FRONT_Z) : [];
+  const frontMates = shooter
+    ? heroes.filter((h) => h !== shooter && h.slot.z > shooter.slot.z) : [];
   // same depth rule as Namu: aimed at the back row it flies over back-row Franky, under the front row
   const under = String(target.slot.z === Z_FRONT_ROW ? Z_FRONT_ROW - 1 : Z_BACK_ROW + 1);
   const overlaps = (a, b) => a.left < b.right && a.right > b.left;
@@ -1937,7 +2023,7 @@ function trackEffectZ(el, target, shooter) {
       && enemies.some((e) => e !== target && !e.el.classList.contains('faded') && overlaps(me, visibleSpan(e.el)));
     // on the target: at the target's own depth + 1 (a back-row hit stays behind the front row)
     const behindMate = !onTarget && frontMates.some((h) => overlaps(me, heroSpan(h)));
-    el.style.zIndex = passing ? under : (onTarget ? String(target.slot.z + 1) : (behindMate ? String(HERO_BACK_Z) : '8'));
+    el.style.zIndex = passing ? under : (onTarget ? String(target.slot.z + 1) : (behindMate ? String(shooter.slot.z) : '8'));
     requestAnimationFrame(tick);
   };
   tick();
@@ -1970,6 +2056,7 @@ async function performEnemyAttack(attacker, enemyCard, hero, heroDef, move = { t
     // drop it and the eye stays put while it charges and fires (fireBeam removes .casting)
     attacker.el.classList.add('casting');
     attacker.setSprite(kind.attackFrame); // LASER-SHOOT: holds this pose while its eye charges, then fires
+    Sound.enemyCast();
     const damage = computeUltimateDamage(enemyCard.atk, state.enemy.level, hero.level, EYEFLYER_BEAM_MULT);
     setMessage(`${attacker.name} ใช้ท่าไม้ตาย "ยิงลำแสง"! ยิงใส่ ${hero.name} แรง ${damage}`);
 
@@ -1984,7 +2071,7 @@ async function performEnemyAttack(attacker, enemyCard, hero, heroDef, move = { t
       startIdle(attacker);
     })();
 
-    await playHitReaction(hero.el, heroSprite, 'ATTACKED', 350, hero.hp <= 0);
+    await playHitReaction(hero.el, heroSprite, 'ATTACKED', 350, hero.hp <= 0, hero.deadDrop || 0);
     await attackerHome;
 
     if (hero.hp <= 0) {
@@ -2001,6 +2088,7 @@ async function performEnemyAttack(attacker, enemyCard, hero, heroDef, move = { t
   const stopZ = trackAttackerZ(attacker, hero); // behind the other enemies while passing them, over the hero once clear
   const moveFrame = isFireAttack ? 'FIRE ATTACK' : kind.attackFrame;
   attacker.setSprite(moveFrame);
+  if (isFireAttack) Sound.enemyCast();
   // constant speed either way (see RUN_SPEED/DASH_SPEED): a flying drone just has a faster one
   const moveSpeed = attacker.fastMove ? EYEFLYER_SPEED : RUN_SPEED;
   // measured from the attacker's own BODY (idle silhouette), not its attack frame's reach: it has
@@ -2043,7 +2131,7 @@ async function performEnemyAttack(attacker, enemyCard, hero, heroDef, move = { t
   })();
 
   const animName = defended ? 'GUARD' : 'ATTACKED';
-  await playHitReaction(hero.el, heroSprite, animName, 350, hero.hp <= 0);
+  await playHitReaction(hero.el, heroSprite, animName, 350, hero.hp <= 0, hero.deadDrop || 0);
   await attackerHome;
 
   if (hero.hp <= 0) {
@@ -2305,6 +2393,8 @@ async function battleLoop() {
       autoPlay = false;
       pendingAuto = null;
       showAutoBtn(false);
+      stopBgm(); // the win/lose jingle plays out on its own, not under the battle music
+      if (won) Sound.victory(); else Sound.defeat();
       setMessage(won ? 'คุณชนะ! ศัตรูทั้งหมดพ่ายแพ้' : 'คุณแพ้! ทีมของเราสิ้นสติทั้งหมด');
       showChoices([{
         label: 'เริ่มใหม่',

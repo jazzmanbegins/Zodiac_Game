@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Zodiac Fighter: a browser card-battle prototype written in plain HTML, CSS and JS. There is no build step, no package.json, no linter and no test suite. The whole game is three files: `index.html`, `style.css` and `game.js`. All art is PNG under `Image/`. `Image/Audio/` is no longer used, because the music was removed.
+Zodiac Fighter: a browser card-battle prototype written in plain HTML, CSS and JS. There is no build step, no package.json, no linter and no test suite. The whole game is three files: `index.html`, `style.css` and `game.js`. All art is PNG under `Image/`. `Image/Audio/SFX/` holds the sound effect clips and `Image/Audio/Music/` the one looping battle track; both are played from `game.js` via plain `Audio` elements, no Web Audio API.
 
 - **Run:** open `index.html` directly in a browser. A local server is not needed; the code is written to work from `file://`.
 - **Verify:** use a headless browser such as Playwright driving system Chrome. Load `index.html` and call the game's globals with `page.evaluate`. All top-level functions and `let`/`const` bindings are reachable from page scripts: `enemies`, `state`, `dom`, `autoPlay`, `waitForTarget`, `performEnemyAttack`, and so on.
@@ -69,19 +69,21 @@ Each entry of `heroes` and of `enemies` share a shape: `{ el, setSprite, idleTim
 - If you add sprite frames that are used for distance math, measure them and add them to `SPRITE_BOUNDS`. Unknown frames fall back to the full box.
 
 ### Depth layering
-This part is easy to break. The static stack is enemy back row `Z_BACK_ROW` 2, hero back row `HERO_BACK_Z` 3, hero front row `HERO_FRONT_Z` (= `PLAYER_HOME_Z`) 4, then enemy front row `Z_FRONT_ROW` 6. Effects use z 8 and above. Enemies and effects come after the heroes in the DOM, so at an equal z they draw on top.
+This part is easy to break. The static stack is enemy back row `Z_BACK_ROW` 2, heroes (see `HERO_SLOTS`, z 2-6), then enemy front row `Z_FRONT_ROW` 6. Effects use z 8 and above. Enemies and effects come after the heroes in the DOM, so at an equal z they draw on top.
 
-While something moves, a `requestAnimationFrame` tracker recomputes its z-index every frame from horizontal overlap with each Franky's body span (`visibleSpan`, based on the idle silhouette):
+Each `HERO_SLOTS` entry has both a `front` boolean (which row it's in, used by movement/attack depth logic to tell a front-row target from a back-row one) and its own static `z` - no two slots share a z, so two heroes standing still (e.g. two overlapping corpses) never need a DOM-order tiebreak. Top to bottom today: Namu (6) > Vichan (4) > the reserved 4th slot (3) > Kiera (2). Namu and Vichan are both `front: true`, so they're treated the same row for the above/under-the-whole-front-row rules below, but each still has its own resting z - Vichan still has to duck behind Namu specifically when their paths cross, since Namu stands deeper within that same row.
+
+While something moves, a `requestAnimationFrame` tracker recomputes its z-index every frame from horizontal overlap with each Franky's or hero's body span (`visibleSpan`/`heroSpan`, based on the idle silhouette):
 - `trackAttackerZ`, for a Franky running at the player:
   - A front-row runner passes behind its row-mates.
   - A back-row runner passes over the back row and under the front row.
-  - Once the runner is clear of every Franky, it is raised over a front-row hero; going for a back-row hero it stays at z 3, under the front-row heroes.
+  - Once the runner is clear of every Franky, it comes up to just over its *target's own* depth (`target.slot.z + 1`) - not a single shared height, so heading for a shallower front-row hero (Vichan) it still stays under a deeper one (Namu) it has to cross. Going for a back-row hero it stays at that hero's own z, under the whole front row either way.
 - `trackPlayerZ`, for a hero running at a target (not used for ranged ultimates, which keep the hero's own z):
-  - A back-row hero passes behind front-row heroes.
-  - With a front-row target, the player passes behind front-row Franky and over the back row.
-  - With a back-row target, the player stays at z 3: over the whole back row, under the whole front row.
+  - While passing any OTHER hero with a higher static z than its own - a back-row hero passing the front row, or Vichan passing Namu - it ducks behind that hero, at its own z (always lower than any hero it would duck behind, by construction).
+  - With a front-row target, the player otherwise passes behind front-row Franky and over the back row.
+  - With a back-row target, the player stays at its own z: over the whole back row, under the whole front row.
   - On the target, the player is drawn at `target.slot.z + 1`.
-- `trackEffectZ`, for the wave-ultimate fireball: it follows the same depth rules, and a back-row hero's shot passes behind front-row heroes. It extrapolates one frame ahead because the fireball moves ~75px per frame.
+- `trackEffectZ`, for the wave-ultimate fireball: it follows the same depth rules, and a shooter's shot passes behind any hero with a higher static z than the shooter's own (the whole front row, for a back-row shooter; also Namu, for Vichan's own shot) at the shooter's own z. It extrapolates one frame ahead because the fireball moves ~75px per frame.
 - Lightning bolts use `target.slot.z + 1`.
 
 These rules came from explicit user requests. Keep them when changing movement or adding effects.

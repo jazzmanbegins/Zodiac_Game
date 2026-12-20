@@ -414,6 +414,14 @@ button { font-family: inherit; }
 }
 
 .fighter.dead .sprite-wrap img { filter: drop-shadow(0 4px 4px rgba(0,0,0,0.35)) brightness(0.85); }
+/* every hero's DEAD frame reads oversized - shrunk 3%, anchored to the ground line (object-position
+   is already center bottom) so their feet don't lift off it. Keyed off .frame-dead (set the instant
+   the DEAD image is shown, even mid-fall) rather than .dead (only added once the fall animation
+   lands), so the shrink doesn't pop in with a jolt right as the body hits the ground. */
+.hero-fighter.frame-dead .sprite-wrap img {
+  transform: scale(0.97);
+  transform-origin: 50% 100%;
+}
 .fighter.hit-shake { animation: hitShake 0.32s ease; }
 @keyframes hitShake {
   0% { transform: translate(var(--dx), var(--dy)); }
